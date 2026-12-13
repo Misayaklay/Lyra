@@ -2,5 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
-swiftc -swift-version 5 -module-cache-path .build/modules Sources/{Lyrics,Music,Overlay,Shortcut,AppleLyrics,NetEase,LoginItem,Typography,Appearance}.swift Tests/Checks.swift -o .build/Checks
+clang -O2 -c Sources/Gain.c -o .build/TestGain.o
+clang -O2 Tests/GainTests.c .build/TestGain.o -framework CoreAudio -o .build/GainTests
+.build/GainTests
+swiftc -import-objc-header Sources/Gain.h .build/TestGain.o -swift-version 5 -module-cache-path .build/modules Sources/{Lyrics,Music,Overlay,Shortcut,AppleLyrics,NetEase,NowPlaying,AppVolume,LoginItem,Typography,Appearance}.swift Tests/Checks.swift -o .build/Checks
 .build/Checks "$@"

@@ -22,6 +22,7 @@ final class Overlay: NSView {
     var style = LyricStyle.load() { didSet { needsDisplay = true } }
     private var rtl = false
     private(set) var line = ""
+    var showingHeight = false { didSet { needsDisplay = true } }
     var showingWidth = false { didSet { needsDisplay = true } }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -107,7 +108,7 @@ final class Overlay: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill()
         bounds.fill(using: .copy)
-        if showingWidth {
+        if showingWidth || showingHeight {
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             shadow.shadowOffset = .zero
@@ -115,8 +116,11 @@ final class Overlay: NSView {
             shadow.shadowColor = .black
             shadow.set()
             NSColor.white.withAlphaComponent(0.9).setFill()
-            for x in [CGFloat(3), bounds.width - 5] {
-                let edge = NSRect(x: x, y: bounds.midY - 24, width: 2, height: 48)
+            let length = min(48, bounds.height - 8)
+            let edges = showingHeight
+                ? [CGFloat(3), bounds.height - 5].map { NSRect(x: bounds.midX - 36, y: $0, width: 72, height: 2) }
+                : [CGFloat(3), bounds.width - 5].map { NSRect(x: $0, y: bounds.midY - length / 2, width: 2, height: length) }
+            for edge in edges {
                 NSBezierPath(roundedRect: edge, xRadius: 1, yRadius: 1).fill()
             }
             NSGraphicsContext.restoreGraphicsState()
@@ -142,6 +146,10 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     private static func widthRange(on screen: NSScreen) -> ClosedRange<Int> {
         let maximum = Int(screen.visibleFrame.width.rounded(.down))
         return min(minWidth, maximum)...maximum
+    }
+    private static func heightRange(on screen: NSScreen) -> ClosedRange<Int> {
+        let maximum = Int(screen.visibleFrame.height.rounded(.down))
+        return min(20, maximum)...maximum
     }
     private var currentScreen: NSScreen? {
         let center = NSPoint(x: frame.midX, y: frame.midY)
@@ -185,6 +193,17 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         }
     }
 
+    func heightControl() -> SizeControl {
+        let range = currentScreen.map { Self.heightRange(on: $0) } ?? (20...Int(Self.defaultCanvas.height))
+        return SizeControl(title: "框高", unit: "点", range: range, initial: Int(frame.height.rounded()),
+                           tracking: { [weak self] in self?.lyrics.showingHeight = $0 }) { [weak self] height in
+            guard let self else { return }
+            prefs.set(height, forKey: "panelHeight")
+            let center = NSPoint(x: self.frame.midX, y: self.frame.midY)
+            self.applyFrame(center: center, width: self.frame.width, height: CGFloat(height))
+        }
+    }
+
     // Only startup, a screen configuration change or an explicit reset can reposition the panel.
     func restorePosition() {
         let saved = prefs.string(forKey: "center").map { NSPointFromString($0) }
@@ -194,7 +213,9 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         let range = Self.widthRange(on: screen)
         let preferred = prefs.object(forKey: "panelWidth") as? Int ?? Int(Self.defaultCanvas.width)
         let width = CGFloat(min(range.upperBound, max(range.lowerBound, preferred)))
-        let height = min(Self.defaultCanvas.height, visible.height)
+        let heights = Self.heightRange(on: screen)
+        let preferredHeight = prefs.object(forKey: "panelHeight") as? Int ?? Int(Self.defaultCanvas.height)
+        let height = CGFloat(min(heights.upperBound, max(heights.lowerBound, preferredHeight)))
         let fallback = NSPoint(x: visible.midX, y: visible.minY + 76)
         let center = display == nil ? fallback : saved ?? fallback
         applyFrame(center: center, width: width, height: height)

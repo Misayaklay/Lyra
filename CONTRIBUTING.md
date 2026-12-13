@@ -11,7 +11,7 @@ cd FuCi
 open dist/浮词.app
 ```
 
-如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.9.0`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的浮词。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
+如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.14.0`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的浮词。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
 
 ## 代码结构
 
@@ -21,6 +21,8 @@ open dist/浮词.app
 | `Sources/Music.swift`、`Sources/NetEase.swift` | 播放器状态、切换和进度估算 |
 | `Sources/AppleLyrics.swift`、`Sources/Lyrics.swift` | TTML 与 LRC 解析、时间轴和在线匹配 |
 | `Sources/Overlay.swift`、`Sources/Typography.swift` | 窗口定位、滚动、切句动画和文字绘制 |
+| `Sources/AppVolume.swift`、`Sources/Gain.c` | 分应用音量、Core Audio 路由和实时立体声处理。用 `./test.sh` 运行模拟音频测试 |
+| `Sources/NowPlaying.swift` | 菜单栏播放卡片、封面和播放器控制 |
 | `Sources/Appearance.swift` | 外观面板、预览与选色 |
 | `Sources/Shortcut.swift`、`Sources/LoginItem.swift` | 全局快捷键和登录启动 |
 | `Tests/Checks.swift`、`Tests/Icon.swift` | 验证程序与应用图标绘制源码 |
@@ -29,12 +31,13 @@ open dist/浮词.app
 
 ```sh
 ./test.sh
+./test.sh --card
 ./test.sh --appearance
 ./test.sh --render
 ./test.sh --shortcut
 ```
 
-第一项是离线测试。其余三项需在已登录的 macOS 桌面运行，会短暂显示测试窗口、调用选色盘或注册测试快捷键。`--render` 会重新生成 Preview.png。登录启动使用模拟服务测试。可选的 `./test.sh --online` 和 `./test.sh --netease` 会向外部服务查询示例曲目。
+第一项是离线测试。其余四项需在已登录的 macOS 桌面运行，会短暂显示测试窗口、调用选色盘或注册测试快捷键。`--render` 会重新生成 Preview.png。登录启动使用模拟服务测试。可选的 `./test.sh --online` 和 `./test.sh --netease` 会向外部服务查询示例曲目。
 
 ## 打包
 

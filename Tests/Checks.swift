@@ -30,6 +30,32 @@ private final class TestLogin: LoginService {
             } else { print("No current NetEase session") }
             return
         }
+        if args.contains("--live-list") {
+            _ = NSApplication.shared
+            NSApp.setActivationPolicy(.accessory)
+            let live = NowPlayingPanel.collect(NowPlayingPanel.runningIDs())
+            let card = NowPlayingPanel()
+            card.loadCover = { _, _ in nil }
+            card.showSessions(live, fallback: Playback())
+            print("Real sessions:",live.count, "rows:",card.rows.count, "Music:",live.contains { $0.source.bundle == "com.apple.Music" }, "Edge:",live.contains { $0.source.bundle == "com.microsoft.edgemac" })
+            if Set(live.map { $0.source.bundle }).count >= 2 { precondition(card.rows.count >= 2) }
+            return
+        }
+        if args.contains("--live-card") {
+            guard let item = PlayerBridge.systemItem(), let media = CardPlayback(item), let song = media.song else {
+                print("No system session")
+                return
+            }
+            precondition(PlayerBridge.matches(item, media.source, song))
+            print("System media detected:", media.source.bundle, "timed:", media.position != nil)
+            return
+        }
+        if args.contains("--card") {
+            _ = NSApplication.shared
+            NSApp.setActivationPolicy(.accessory)
+            try checkCard()
+            return
+        }
         if args.contains("--appearance") {
             _ = NSApplication.shared
             NSApp.setActivationPolicy(.accessory)
@@ -177,9 +203,12 @@ private final class TestLogin: LoginService {
             _ = NSApplication.shared
             prefs.register(defaults: ["size": 28])
             let oldCenter = prefs.string(forKey: "center")
+            let oldHeight = prefs.object(forKey: "panelHeight")
+            prefs.removeObject(forKey: "panelHeight")
             let oldWidth = prefs.object(forKey: "panelWidth")
             defer {
                 prefs.set(oldCenter, forKey: "center")
+                prefs.set(oldHeight, forKey: "panelHeight")
                 prefs.set(oldWidth, forKey: "panelWidth")
             }
             prefs.removeObject(forKey: "panelWidth")
@@ -217,6 +246,19 @@ private final class TestLogin: LoginService {
                 let restoredSlider = recovered.widthControl().subviews.compactMap { $0 as? NSSlider }.first!
                 precondition(restoredSlider.doubleValue == Double(requested))
             }
+            let heightControl = panel.heightControl()
+            let heights = heightControl.subviews.compactMap { $0 as? NSSlider }.first!
+            precondition(heights.minValue == 20 && heights.maxValue == floor(screen.height))
+            for h in [20, 72, 136] {
+                heights.doubleValue = Double(h)
+                _ = heights.sendAction(heights.action, to: heights.target)
+                let rect = panel.frame
+                precondition(rect.height == CGFloat(h) && rect.width == 670)
+                precondition(rect.midX == moved.midX && rect.midY == moved.midY)
+                precondition(FloatingPanel().frame == rect)
+            }
+            precondition(!panel.lyrics.showingHeight)
+            print("OK: height slider, independent width and center, restored height")
             precondition(!panel.lyrics.showingWidth)
             moved = panel.frame
             print("OK: 200, max, 520 and 670 pt; unchanged center, fixed height, persistent width")
@@ -326,8 +368,112 @@ private final class TestLogin: LoginService {
         }
     }
 
+    @MainActor static func checkCard() throws {
+        AppVolumes.shared.live = false
+        precondition(AudioTargets.belongs("com.microsoft.edgemac.helper", to: "com.microsoft.edgemac"))
+        precondition(!AudioTargets.belongs("com.apple.Music", to: "com.microsoft.edgemac"))
+        let card = NowPlayingPanel()
+        let song = Song(title: "晚风", artist: "浮词", album: "播放预览", duration: 214)
+        let demo = Playback(song: song, position: 59, playing: true, speed: 0)
+        let icon = try Data(contentsOf: URL(fileURLWithPath: "FuCi.icns"))
+        card.loadCover = { _,_ in icon }
+        var commands = [Transport]()
+        card.command = { command, player, track in
+            precondition(player == .apple && song == track)
+            commands.append(command)
+        }
+        card.present(demo, near: NSEvent.mouseLocation)
+        defer { card.dismiss() }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        let view = card.contentView!
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Card.png"))
+        let buttons = view.subviews.compactMap { $0 as? NSButton }.sorted { $0.tag < $1.tag }
+        let labels = view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+        precondition(labels.contains("00:59") && labels.contains("−02:35"))
+        for button in buttons.prefix(3) { _ = button.sendAction(button.action, to: button.target) }
+        let track = view.subviews.compactMap { $0 as? ProgressTrack }.first!
+        track.drag?(0.25, false)
+        precondition(commands == [.previous,.toggle,.next])
+        track.drag?(0.5, true)
+        precondition(commands.last == .seek(107))
+        let video: [String: Any] = ["parentApplicationBundleIdentifier":"com.microsoft.edgemac",
+            "bundleIdentifier":"com.example.helper", "title":"海边的日落", "contentItemIdentifier":"one",
+            "playing":true, "playbackRate":1.5, "elapsedTimeMicros":10_000_000,
+            "timestampEpochMicros":1_000_000_000, "durationMicros":5_000_000_000]
+        let active = CardPlayback(video, now: 1002)!
+        precondition(active.position == 13 && active.source.bundle == "com.microsoft.edgemac")
+        precondition(NowPlayingPanel.clock(3661) == "1:01:01")
+        var other = video
+        other["contentItemIdentifier"] = "two"
+        precondition(!PlayerBridge.matches(other, active.source, active.song!))
+        card.update(active)
+        precondition(card.accepts(active.source, active.song!) && track.enabled)
+        var videoCommands = [Transport]()
+        card.command = { command, source, song in
+            precondition(source == active.source && song == active.song)
+            videoCommands.append(command)
+        }
+        buttons[1].performClick(nil)
+        track.drag?(0.25, true)
+        precondition(videoCommands == [.toggle, .seek(1250)])
+        var paused = video
+        paused["playing"] = false
+        let still = CardPlayback(paused)!
+        card.update(still)
+        precondition(still.seconds() == 10 && buttons[1].toolTip == "播放")
+        let stream = CardPlayback(["bundleIdentifier":"com.apple.Safari", "playing":true])!
+        card.update(stream)
+        precondition(!track.enabled && buttons[1].isEnabled && !card.accepts(active.source, active.song!))
+        print("OK: browser video, stale tab, speed, long duration, pause, controls, live streams")
+        let music = CardPlayback(demo)
+        var calls = [CardSource]()
+        card.command = { _, source, _ in calls.append(source) }
+        let top = card.frame.maxY
+        card.showSessions([still, music, still], fallback: demo)
+        precondition(card.rows.count == 2 && card.frame.maxY == top && card.frame.height == 204)
+        precondition(card.rows[0].state.source == .apple && card.rows[1].state.source == still.source)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        let musicBar = card.rows[0].volume
+        let browserBar = card.rows[1].volume
+        musicBar.slider.integerValue = 36
+        _ = musicBar.slider.sendAction(musicBar.slider.action, to: musicBar.slider.target)
+        precondition(musicBar.slider.integerValue == 36 && browserBar.slider.integerValue == 100)
+        browserBar.slider.integerValue = 72
+        _ = browserBar.slider.sendAction(browserBar.slider.action, to: browserBar.slider.target)
+        browserBar.speaker.performClick(nil)
+        precondition(browserBar.slider.integerValue == 0 && musicBar.slider.integerValue == 36)
+        browserBar.speaker.performClick(nil)
+        precondition(browserBar.slider.integerValue == 72)
+        print("OK: separate application volume, mute and restore")
+        let listImage = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: listImage)
+        try listImage.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/List.png"))
+        for row in card.rows {
+            precondition(row.toggle.window === card && !row.toggle.isHiddenOrHasHiddenAncestor)
+            row.toggle.performClick(nil)
+            row.next.performClick(nil)
+        }
+        precondition(calls == [.apple, .apple, still.source, still.source])
+        card.showSessions([active, music], fallback: demo)
+        precondition(card.rows.count == 2 && card.rows[1].state.playing)
+        card.showSessions([music], fallback: demo)
+        precondition(card.rows.isEmpty && card.frame.height == 180 && card.frame.maxY == top)
+        print("OK: simultaneous media, stable rows, independent button targets and single-card recovery")
+        card.update(CardPlayback(Playback()))
+        precondition(!track.enabled && !buttons[1].isEnabled)
+        var settings = false
+        card.settings = { settings = true }
+        buttons[3].performClick(nil)
+        precondition(settings && !card.isVisible)
+        precondition(!PlayerBridge.matches(["bundleIdentifier":"com.apple.Safari","title":song.title], .netease, song))
+        precondition(PlayerBridge.matches(["bundleIdentifier":NetEaseMedia.bundleID,"title":song.title,"artist":song.artist], .netease, song))
+        print("OK: playback panel, time labels, commands, seek, idle, settings, player matching")
+    }
+
     @MainActor static func checkAppearance() throws {
-        let keys = ["fadeIn", "fadeOut", "settingsGesture", "gradientDirection", "textRGB", "textEffect", "gradientEndRGB", "size", "panelWidth", "center"]
+        let keys = ["fadeIn", "fadeOut", "settingsGesture", "gradientDirection", "textRGB", "textEffect", "gradientEndRGB", "size", "panelWidth", "panelHeight", "center"]
         let original = keys.map { prefs.object(forKey: $0) }
         defer { for (key, value) in zip(keys, original) { prefs.set(value, forKey: key) } }
         for key in keys { prefs.removeObject(forKey: key) }
@@ -357,7 +503,7 @@ private final class TestLogin: LoginService {
         func target(_ x: CGFloat, _ y: CGFloat) -> NSView? {
             view.hitTest(view.convert(NSPoint(x: x, y: y), to: view.superview))
         }
-        for (x, y) in [(36, 433), (178, 366), (8, 262), (34, 220)] {
+        for (x, y) in [(36, 471), (178, 404), (8, 262), (34, 220)] {
             precondition(target(CGFloat(x), CGFloat(y)) === view, "Expected drag area at \(x), \(y)")
         }
         for control in (view.subviews + rows.flatMap { $0.subviews }).compactMap({ $0 as? NSControl }) {
@@ -379,6 +525,11 @@ private final class TestLogin: LoginService {
         precondition(lyricSize == 31)
         edit(1, "733", nil)
         precondition(panel.frame.width == 733 && prefs.integer(forKey: "panelWidth") == 733)
+        edit(2, "83", #selector(NSResponder.insertNewline(_:)))
+        precondition(panel.frame.height == 83 && panel.frame.width == 733 && FloatingPanel().frame.height == 83)
+        edit(2, "142", #selector(NSResponder.cancelOperation(_:)))
+        precondition(panel.frame.height == 83)
+        edit(2, "100", nil)
         edit(1, "940", #selector(NSResponder.cancelOperation(_:)))
         precondition(panel.frame.width == 733 && fields[1].stringValue == "733")
         edit(0, "test", nil)
@@ -481,15 +632,15 @@ private final class TestLogin: LoginService {
         prefs.set(SettingsGesture.optionShift.rawValue, forKey: "settingsGesture")
         precondition(SettingsGesture.current.matches([.option,.shift]) && !SettingsGesture.current.matches(.command))
         precondition(!SettingsGesture.disabled.matches([]))
-        edit(2, "400", nil)
-        edit(3, "200", nil)
+        edit(3, "400", nil)
+        edit(4, "200", nil)
         lyrics.transition(to: "自定义", progress: 0, now: 3)
         lyrics.transition(to: "自定义", progress: 0, now: 3.1)
         precondition(lyrics.line == "跳转" && abs(lyrics.opacity - 0.5) < 0.001)
         lyrics.transition(to: "自定义", progress: 0, now: 3.4)
         precondition(lyrics.line == "自定义" && abs(lyrics.opacity - 0.5) < 0.001)
-        edit(2, "0", nil)
         edit(3, "0", nil)
+        edit(4, "0", nil)
         lyrics.transition(to: "瞬间", progress: 0, now: 4)
         precondition(lyrics.line == "瞬间" && !lyrics.fading && lyrics.opacity == 1)
         print("OK: custom fade times, zero duration, eight directions and alternate right-click")

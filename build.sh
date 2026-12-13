@@ -7,7 +7,8 @@ archs=("$(uname -m)")
 if [[ "${1:-}" == "--universal" ]]; then archs=(arm64 x86_64); fi
 bins=()
 for arch in "${archs[@]}"; do
-    swiftc -swift-version 5 -target "$arch-apple-macosx14.0" -module-cache-path .build/modules \
+    clang -target "$arch-apple-macosx14.0" -O2 -c Sources/Gain.c -o ".build/Gain-$arch.o"
+    swiftc -import-objc-header Sources/Gain.h ".build/Gain-$arch.o" -swift-version 5 -target "$arch-apple-macosx14.0" -module-cache-path .build/modules \
         -O Sources/*.swift -o ".build/FuCi-$arch"
     bins+=(".build/FuCi-$arch")
 done

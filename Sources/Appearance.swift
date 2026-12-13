@@ -79,7 +79,7 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         self.performAction = performAction
         sizeControl = SizeControl { [weak overlay] in overlay?.lyrics.needsDisplay = true }
         widthControl = overlay.widthControl()
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 362, height: 460),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 362, height: 498),
                    styleMask: [.borderless], backing: .buffered, defer: false)
         title = "浮词 · 歌词外观"
         isMovable = true
@@ -115,17 +115,17 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         }
         let titleLabel = NSTextField(labelWithString: "浮词")
         titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
-        titleLabel.frame = NSRect(x: 19, y: 421, width: 76, height: 24)
+        titleLabel.frame = NSRect(x: 19, y: 459, width: 76, height: 24)
         background.addSubview(titleLabel)
-        button(visibility, "visible", "eye", "显示或隐藏歌词", 146, 419, 126)
+        button(visibility, "visible", "eye", "显示或隐藏歌词", 146, 457, 126)
         updateVisibility()
-        button(NSButton(), "resetStyle", "arrow.counterclockwise", "恢复默认颜色与特效", 274, 419, 32)
-        button(NSButton(), "settings", "gearshape", "歌词与通用设置", 314, 419, 32)
-        preview.frame = NSRect(x: 20, y: 328, width: 322, height: 80)
+        button(NSButton(), "resetStyle", "arrow.counterclockwise", "恢复默认颜色与特效", 274, 457, 32)
+        button(NSButton(), "settings", "gearshape", "歌词与通用设置", 314, 457, 32)
+        preview.frame = NSRect(x: 20, y: 366, width: 322, height: 80)
         background.addSubview(preview)
-        let rows = [sizeControl, widthControl, FadeDuration.fadeIn.control(), FadeDuration.fadeOut.control()]
+        let rows = [sizeControl, widthControl, overlay.heightControl(), FadeDuration.fadeIn.control(), FadeDuration.fadeOut.control()]
         for (i, row) in rows.enumerated() {
-            let y = 278 - i * 38
+            let y = 316 - i * 38
             row.value.nextKeyView = rows[(i + 1) % rows.count].value
             row.setFrameOrigin(NSPoint(x: 20, y: y))
             background.addSubview(row)

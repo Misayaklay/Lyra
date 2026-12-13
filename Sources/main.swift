@@ -3,11 +3,16 @@ import UniformTypeIdentifiers
 
 if CommandLine.arguments.contains("--monitor") { Monitor.run(); exit(0) }
 
+if CommandLine.arguments.dropFirst().first == "--transport" {
+    exit(PlayerBridge.appleHelper(Array(CommandLine.arguments.dropFirst(2))) ? 0 : 1)
+}
+
 prefs.register(defaults: ["size": 28])
 
 final class App: NSObject, NSApplicationDelegate {
     private var status: NSStatusItem!
     private var panel: FloatingPanel!
+    private let nowPlaying = NowPlayingPanel()
     private var appearance: AppearancePanel?
     private let reader = MusicReader()
     private let loginItem = LoginItem()
@@ -53,7 +58,17 @@ final class App: NSObject, NSApplicationDelegate {
             guard NSApp.modalWindow == nil else { return }
             self?.openAppearance(at: NSEvent.mouseLocation)
         }
-        status.button?.toolTip = "浮词 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
+        status.button?.toolTip = "浮词 · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
+        nowPlaying.musicFallback = { [weak self] in self?.playback ?? Playback() }
+        nowPlaying.command = { [weak self] command, player, song in
+            PlayerBridge.queue.async {
+                let success = PlayerBridge.send(command, to: player, song: song)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.nowPlaying.accepts(player, song) else { return }
+                    if !success { self.nowPlaying.failed(player) }
+                }
+            }
+        }
         status.button?.target = self
         status.button?.action = #selector(statusClick(_:))
         status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -75,6 +90,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) {
+        if nowPlaying.isVisible { nowPlaying.dismiss() }
         if let appearance, appearance.isVisible { appearance.dismiss() }
     }
 
@@ -251,10 +267,20 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc private func statusClick(_ sender: NSStatusBarButton) {
         let point = sender.window?.convertPoint(toScreen: sender.convert(NSPoint(x: sender.bounds.midX, y: sender.bounds.maxY), to: nil))
-        openAppearance(at: point ?? NSEvent.mouseLocation)
+        let anchor = point ?? NSEvent.mouseLocation
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            openAppearance(at: anchor)
+        } else if nowPlaying.isVisible {
+            nowPlaying.dismiss()
+        } else {
+            appearance?.dismiss()
+            nowPlaying.settings = { [weak self] in self?.openAppearance(at: anchor) }
+            nowPlaying.present(playback, near: anchor)
+        }
     }
 
     private func openAppearance(at point: NSPoint) {
+        if nowPlaying.isVisible { nowPlaying.dismiss() }
         if let appearance, appearance.isVisible { appearance.dismiss(); return }
         let editor = AppearancePanel(overlay: panel, shortcut: shortcut?.label ?? "",
                                      settings: { [weak self] in self?.settingsMenu() ?? NSMenu() },
@@ -342,7 +368,7 @@ final class App: NSObject, NSApplicationDelegate {
         case "settingsKey": settingsKey?.edit(); return
         case "shortcut":
             shortcut?.edit()
-            status.button?.toolTip = "浮词 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
+            status.button?.toolTip = "浮词 · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
             return
         case "center":
             prefs.removeObject(forKey: "center")
