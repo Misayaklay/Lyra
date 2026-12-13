@@ -1,1 +1,1 @@
-06bef1f20666352865e3b730038c5bbbefd8872ce9a61244505ded09428af328  FuCi-1.14.0-macOS-universal.zip
+ede7548ba2d917c053ad94bb4d0f975e4a372311a18aab6ed2d90c3f69cfdeb5  Lyra-1.15.0-macOS-universal.zip
