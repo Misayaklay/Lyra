@@ -39,9 +39,9 @@ open dist/浮词.app
 ## 打包
 
 1. 核对 Info.plist 版本与构建号，更新 CHANGELOG.md，完成离线测试和界面测试。
-2. 执行 `./package.sh`。脚本构建通用应用、进行临时签名、核对架构和压缩包，生成 `dist/FuCi-<版本>-macOS-universal.zip` 和 `dist/SHA256SUMS.txt`。
-3. 在 dist 中运行 `shasum -a 256 -c SHA256SUMS.txt`。解压至空目录，确认签名、启动、快捷键以及两种播放器的行为。发布说明应注明测试环境、签名状态和未验证项目。
-4. 将版本标签指向对应提交，把 ZIP 和校验文件上传到同一 GitHub Release。勿提交本机偏好、缓存、原始歌词或个人日志。
+2. 执行 `./package.sh`。脚本构建通用应用、进行临时签名、核对架构和压缩包，生成 `dist/FuCi-<版本>-macOS-universal.zip` 和 `dist/SHA256SUMS.txt`，再调用 `./make-dmg.sh` 创建包含应用和 /Applications 快捷方式的 DMG 及同名 .sha256 文件。
+3. 在 dist 中运行 `shasum -a 256 -c SHA256SUMS.txt`。另用 `shasum -a 256 -c FuCi-<版本>-macOS-universal.dmg.sha256` 校验 DMG（请替换版本号）。挂载映像或解压 ZIP 至空目录，确认签名、启动、快捷键以及两种播放器的行为。发布说明应注明测试环境、签名状态和未验证项目。
+4. 将版本标签指向对应提交，在同一 GitHub Release 中提供 DMG、ZIP 和对应校验文件的下载链接。勿提交本机偏好、缓存、原始歌词或个人日志。
 
 ## 提交反馈与变更
 

@@ -2,7 +2,7 @@
 
 让当前唱到的那一句留在桌面上。浮词是一款用 Swift 和 AppKit 编写的 macOS 菜单栏应用，支持 Apple Music、系统「音乐」中的本地曲目和网易云音乐 Mac 客户端。
 
-**[下载最新版](https://github.com/Misayaklay/FuCi/releases/latest) · [使用指南](docs/GUIDE.md) · [构建与测试](CONTRIBUTING.md) · [问题反馈](https://github.com/Misayaklay/FuCi/issues)**
+**[下载 DMG](https://raw.githubusercontent.com/Misayaklay/FuCi/d60d2a84aa10a36fe9f3957646fa3d492a4d484a/FuCi-1.9.0-macOS-universal.dmg) · [下载最新版](https://github.com/Misayaklay/FuCi/releases/latest) · [使用指南](docs/GUIDE.md) · [构建与测试](CONTRIBUTING.md) · [问题反馈](https://github.com/Misayaklay/FuCi/issues)**
 
 <img src="Appearance.png" alt="浮词设置面板，示例为蓝粉双色渐变、30 磅字号与 730 点框宽" width="362">
 
@@ -19,11 +19,11 @@
 
 需要 **macOS 14 或更高版本**。通用版包含 Apple 芯片和 Intel 两种架构。
 
-1. 打开 [Releases](https://github.com/Misayaklay/FuCi/releases/latest)，下载名称中带有 `macOS-universal.zip` 的文件。GitHub 自动生成的 Source code 压缩包只含源码。
-2. 解压，将「浮词.app」拖入「应用程序」后打开。升级前请从齿轮菜单退出旧版，并替换原位置的应用，避免安装两份。
+1. 打开 [Releases](https://github.com/Misayaklay/FuCi/releases/latest)，点击发布说明中的 **DMG** 下载链接。另提供 ZIP 备用包。GitHub 自动生成的 Source code 压缩包只含源码。
+2. 双击 DMG，将「浮词.app」拖到映像内的「Applications（应用程序）」快捷方式。复制完成后弹出映像，从访达的「应用程序」打开浮词。若使用 ZIP，先解压再将应用拖入同一目录。升级前请从齿轮菜单退出旧版，避免在个人目录 `~/Applications` 和系统目录 `/Applications` 各留一份。
 3. 单击菜单栏音符打开设置。首次连接系统「音乐」时允许自动化访问，然后播放歌曲。前奏或没有匹配歌词时桌面会保持空白。
 
-发布包使用本地临时签名，未经 Apple 公证。macOS 可能拦截从网络下载的应用。可下载同一版本的 `SHA256SUMS.txt`，在下载目录执行 `shasum -a 256 -c SHA256SUMS.txt` 核对文件。如果系统阻止打开，建议检查源码并[在本机编译](CONTRIBUTING.md)。校验和只用于检查文件是否一致。
+发布包使用本地临时签名，未经 Apple 公证。macOS 可能拦截从网络下载的应用。下载同名的 `.dmg.sha256` 文件后，在下载目录执行 `shasum -a 256 -c FuCi-1.9.0-macOS-universal.dmg.sha256` 核对映像。ZIP 请用 `SHA256SUMS.txt` 校验。如果系统阻止打开，建议检查源码并[在本机编译](CONTRIBUTING.md)。校验和只用于检查文件是否一致。
 
 **仅使用 Apple Music 无需额外安装依赖。** 网易云音乐用户需先通过 [Homebrew](https://brew.sh/) 安装 [media-control](https://github.com/ungive/media-control)，然后重启浮词并播放一首歌。
 

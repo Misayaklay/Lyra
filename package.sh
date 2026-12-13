@@ -11,3 +11,5 @@ ditto -c -k --norsrc --keepParent 浮词.app "$archive"
 unzip -tq "$archive"
 shasum -a 256 "$archive" > SHA256SUMS.txt
 cat SHA256SUMS.txt
+
+./make-dmg.sh
