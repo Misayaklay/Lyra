@@ -167,7 +167,7 @@ enum Library {
             parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             guard let url = parts.url else { throw LyricsError.service }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-            req.setValue("FuCi/1.0 (macOS desktop lyrics)", forHTTPHeaderField: "User-Agent")
+            req.setValue("Lyra/1.15.0 (macOS desktop lyrics)", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await URLSession.shared.data(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw LyricsError.service }
             let candidates = try JSONDecoder().decode([Match].self, from: data)

@@ -41,14 +41,14 @@ struct LoginItem {
             switch try toggle() {
             case .updated: return
             case .needsApproval:
-                alert.messageText = "需要允许浮词在登录时启动"
-                alert.informativeText = "请在系统设置的「登录项」中允许浮词。"
+                alert.messageText = "需要允许 Lyra 在登录时启动"
+                alert.informativeText = "请在系统设置的「登录项」中允许 Lyra。"
             case .unavailable:
                 alert.messageText = "登录项状态未更新"
-                alert.informativeText = "请在系统设置中检查浮词的登录项。"
+                alert.informativeText = "请在系统设置中检查 Lyra 的登录项。"
             }
         } catch {
-            alert.messageText = "无法更改浮词的登录项"
+            alert.messageText = "无法更改 Lyra 的登录项"
             alert.informativeText = error.localizedDescription
         }
         alert.addButton(withTitle: "打开登录项设置")

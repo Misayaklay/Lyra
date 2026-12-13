@@ -81,7 +81,7 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         widthControl = overlay.widthControl()
         super.init(contentRect: NSRect(x: 0, y: 0, width: 362, height: 498),
                    styleMask: [.borderless], backing: .buffered, defer: false)
-        title = "浮词 · 歌词外观"
+        title = "Lyra · 歌词外观"
         isMovable = true
         isReleasedWhenClosed = false
         hasShadow = true
@@ -113,7 +113,7 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
             control.frame = NSRect(x: x, y: y, width: width, height: 30)
             background.addSubview(control)
         }
-        let titleLabel = NSTextField(labelWithString: "浮词")
+        let titleLabel = NSTextField(labelWithString: "Lyra")
         titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLabel.frame = NSRect(x: 19, y: 459, width: 76, height: 24)
         background.addSubview(titleLabel)

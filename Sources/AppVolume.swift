@@ -48,7 +48,7 @@ private final class VolumeRoute {
     }
     func start() -> Bool {
         let desc = CATapDescription(stereoMixdownOfProcesses: ids)
-        desc.name = "浮词 · 应用音量"
+        desc.name = "Lyra · 应用音量"
         desc.isPrivate = true
         desc.muteBehavior = .mutedWhenTapped
         guard AudioHardwareCreateProcessTap(desc, &tap) == noErr else { return false }

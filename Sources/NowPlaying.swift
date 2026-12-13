@@ -480,7 +480,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 328, height: 180),
                    styleMask: [.borderless], backing: .buffered, defer: false)
-        title = "浮词 · 正在播放"
+        title = "Lyra · 正在播放"
         delegate = self
         isReleasedWhenClosed = false
         isOpaque = false

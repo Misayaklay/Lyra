@@ -30,7 +30,7 @@ final class App: NSObject, NSApplicationDelegate {
     private var source = "" {
         didSet {
             // The borderless panel has no visible title bar. Expose the source to VoiceOver.
-            panel?.title = source.isEmpty ? "浮词" : "浮词 · " + source
+            panel?.title = source.isEmpty ? "Lyra" : "Lyra · " + source
         }
     }
     private var shortcut: Shortcut?
@@ -52,13 +52,13 @@ final class App: NSObject, NSApplicationDelegate {
         panel = FloatingPanel()
         panel.lyrics.options = { [weak self] in self?.openAppearance(at: NSEvent.mouseLocation) }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "music.note.list", accessibilityDescription: "浮词")
+        status.button?.image = LyraMark.menuIcon()
         shortcut = Shortcut { [weak self] in self?.toggleVisibility() }
         settingsKey = Shortcut(forSettings: true) { [weak self] in
             guard NSApp.modalWindow == nil else { return }
             self?.openAppearance(at: NSEvent.mouseLocation)
         }
-        status.button?.toolTip = "浮词 · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
+        status.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
         nowPlaying.musicFallback = { [weak self] in self?.playback ?? Playback() }
         nowPlaying.command = { [weak self] command, player, song in
             PlayerBridge.queue.async {
@@ -125,7 +125,7 @@ final class App: NSObject, NSApplicationDelegate {
         source = ""
         guard let song = playback.song else {
             switch playback.error {
-            case -1743, -1744: note = "请在「隐私与安全性 → 自动化」中允许浮词访问「音乐」"
+            case -1743, -1744: note = "请在「隐私与安全性 → 自动化」中允许 Lyra 访问「音乐」"
             case nil, -1728, -600: note = "请在 Apple Music 或网易云音乐中播放歌曲"
             case let code?: note = "暂时无法读取「音乐」(\(code))，正在重试"
             }
@@ -213,7 +213,7 @@ final class App: NSObject, NSApplicationDelegate {
         if prefs.object(forKey: "online") == nil && !asking && playback.playing {
             asking = true
             let alert = NSAlert()
-            alert.messageText = "允许浮词在线匹配歌词吗？"
+            alert.messageText = "允许 Lyra 在线匹配歌词吗？"
             alert.informativeText = "网易云曲目会向网易云查询歌词。没有播放器同步歌词或本地歌词时，将把歌名和歌手发送给 LRCLIB。可随时在菜单里更改。"
             alert.addButton(withTitle: "在线匹配")
             alert.addButton(withTitle: "只用本地")
@@ -348,7 +348,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         item(loginItem.title, "login", checked: loginItem.checked)
         menu.addItem(.separator())
-        item("退出浮词", "quit")
+        item("退出 Lyra", "quit")
         return menu
     }
 
@@ -368,7 +368,7 @@ final class App: NSObject, NSApplicationDelegate {
         case "settingsKey": settingsKey?.edit(); return
         case "shortcut":
             shortcut?.edit()
-            status.button?.toolTip = "浮词 · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
+            status.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
             return
         case "center":
             prefs.removeObject(forKey: "center")

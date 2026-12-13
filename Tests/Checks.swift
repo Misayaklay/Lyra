@@ -373,9 +373,9 @@ private final class TestLogin: LoginService {
         precondition(AudioTargets.belongs("com.microsoft.edgemac.helper", to: "com.microsoft.edgemac"))
         precondition(!AudioTargets.belongs("com.apple.Music", to: "com.microsoft.edgemac"))
         let card = NowPlayingPanel()
-        let song = Song(title: "晚风", artist: "浮词", album: "播放预览", duration: 214)
+        let song = Song(title: "晚风", artist: "Lyra", album: "播放预览", duration: 214)
         let demo = Playback(song: song, position: 59, playing: true, speed: 0)
-        let icon = try Data(contentsOf: URL(fileURLWithPath: "FuCi.icns"))
+        let icon = try Data(contentsOf: URL(fileURLWithPath: "Lyra.icns"))
         card.loadCover = { _,_ in icon }
         var commands = [Transport]()
         card.command = { command, player, track in
