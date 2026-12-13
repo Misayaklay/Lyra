@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+app="dist/浮词.app"
+mkdir -p .build "$app/Contents/MacOS" "$app/Contents/Resources"
+archs=("$(uname -m)")
+if [[ "${1:-}" == "--universal" ]]; then archs=(arm64 x86_64); fi
+bins=()
+for arch in "${archs[@]}"; do
+    swiftc -swift-version 5 -target "$arch-apple-macosx14.0" -module-cache-path .build/modules \
+        -O Sources/*.swift -o ".build/FuCi-$arch"
+    bins+=(".build/FuCi-$arch")
+done
+if [[ ${#bins[@]} -eq 1 ]]; then
+    cp "${bins[0]}" "$app/Contents/MacOS/FuCi"
+else
+    lipo -create "${bins[@]}" -output "$app/Contents/MacOS/FuCi"
+fi
+cp Info.plist "$app/Contents/"
+cp FuCi.icns LICENSE "$app/Contents/Resources/"
+codesign --force --sign - "$app"
+codesign --verify --strict --all-architectures "$app"
+echo "$PWD/$app"

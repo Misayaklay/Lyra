@@ -1,0 +1,585 @@
+import Carbon.HIToolbox
+import AppKit
+import ServiceManagement
+
+private final class TestLogin: LoginService {
+    var status: SMAppService.Status = .notRegistered
+    var needsApproval = false
+    var fail = false
+    func register() throws {
+        if fail { throw CocoaError(.fileWriteNoPermission) }
+        status = needsApproval ? .requiresApproval : .enabled
+    }
+    func unregister() throws { status = .notRegistered }
+}
+
+@main struct Checks {
+    static func main() async throws {
+        let args = CommandLine.arguments
+        if args.contains("--netease") {
+            let yellow = Song(title: "Yellow", artist: "Coldplay", album: "Parachutes", duration: 267)
+            let raw = try await NetEaseLyrics.online(yellow)
+            let lines = Timeline(raw).lines
+            precondition(lines.count > 10)
+            let chinese = Song(title: "老街", artist: "李荣浩", album: "", duration: 319)
+            let localLines = Timeline(try await NetEaseLyrics.online(chinese)).lines
+            precondition(localLines.count > 10)
+            print("NetEase synced rows (EN, ZH):", lines.count, localLines.count)
+            if let state = NetEaseMedia.read(), let song = state.song {
+                print("NetEase metadata present:", !song.artist.isEmpty, "duration:", song.duration, "playing:", state.playing, "position:", state.position)
+            } else { print("No current NetEase session") }
+            return
+        }
+        if args.contains("--appearance") {
+            _ = NSApplication.shared
+            NSApp.setActivationPolicy(.accessory)
+            try checkAppearance()
+            return
+        }
+        if args.contains("--shortcut") {
+            _ = NSApplication.shared
+            NSApp.setActivationPolicy(.accessory)
+            checkShortcut()
+            return
+        }
+        if args.count == 6, args[1] == "--apple-cache" {
+            let song = Song(title: args[2], artist: args[3], album: args[4], duration: Double(args[5])!)
+            let hit = await AppleLyrics.lookup(song)
+            guard let lines = hit.timeline?.lines else { print("No matching Apple timed lyrics"); exit(1) }
+            let update = await AppleLyrics.lookup(song, after: hit.lastID)
+            print("Apple Music timed lines:", lines.count, "new data on second read:", update.timeline != nil)
+            return
+        }
+        if CommandLine.arguments.contains("--online") {
+            let yellow = Song(title: "Yellow", artist: "Coldplay", album: "Parachutes", duration: 267)
+            let raw = try await Library.online(yellow)
+            let timeline = Timeline(raw)
+            precondition(timeline.lines.count > 10)
+            print("Online OK: \(timeline.lines.count) timestamps")
+            return
+        }
+        let json = #"[{"bundleIdentifier":"com.netease.163music","title":"晚风","artist":"歌手","album":"示例","durationMicros":209000000,"elapsedTimeMicros":22500000,"timestampEpochMicros":1000000000,"playing":true,"playbackRate":1.5}]"#
+        var net = NetEaseMedia.decode(Data(json.utf8), now: 1002)!
+        precondition(net.player == .netease && net.song?.duration == 209 && net.position == 25.5)
+        precondition(net.seconds(now: net.timestamp + 2) == 28.5)
+        let paused = json.replacingOccurrences(of: "true", with: "false")
+        let frozen = NetEaseMedia.decode(Data(paused.utf8), now: 1003)!
+        precondition(frozen.seconds(now: frozen.timestamp + 100) == 22.5)
+        let otherApp = json.replacingOccurrences(of: "com.netease.163music", with: "com.example.browser")
+        precondition(NetEaseMedia.decode(Data(otherApp.utf8)) == nil && NetEaseMedia.decode(Data("[]".utf8)) == nil)
+        var routing = PlaybackRouter()
+        var apple = Playback(song: Song(title: "月亮", artist: "歌手", album: "", duration: 240), playing: true)
+        precondition(routing.receive(apple).player == .apple)
+        precondition(routing.receive(net).player == .netease)
+        precondition(routing.receive(apple).player == .netease)
+        apple.playing = false
+        precondition(routing.receive(apple).player == .netease)
+        precondition(!routing.receive(frozen).playing)
+        net.position = 5
+        precondition(routing.receive(net).position == 5)
+        apple.playing = true
+        precondition(routing.receive(apple).player == .apple)
+        precondition(routing.receive(net).player == .apple)
+        precondition(routing.receive(Playback()).player == .netease)
+        precondition(routing.receive(Playback(player: .netease)).song == nil)
+        let result = #"{"result":{"songs":[{"id":10,"name":"晚风","artists":[{"name":"歌手"}],"duration":255000},{"id":11,"name":"晚风","artists":[{"name":"另一位"}],"duration":209000},{"id":12,"name":"晚风","artists":[{"name":"歌手"}],"duration":209100}]}}"#
+        precondition(NetEaseLyrics.match(Data(result.utf8), song: net.song!) == 12)
+        print("OK: NetEase routing, time units, speed, pause, seek, filtering and lyric matching")
+        let loginService = TestLogin()
+        let login = LoginItem(service: loginService)
+        precondition(!login.checked)
+        let enabled = try login.toggle()
+        precondition(enabled == .updated && login.checked)
+        let disabled = try login.toggle()
+        precondition(disabled == .updated && !login.checked)
+        loginService.needsApproval = true
+        let pending = try login.toggle()
+        precondition(pending == .needsApproval && !login.checked)
+        loginService.status = .enabled
+        precondition(login.checked)
+        loginService.status = .notRegistered
+        loginService.fail = true
+        let failure = try? login.toggle()
+        precondition(failure == nil && !login.checked)
+        print("OK: login item on/off, approval, external changes and errors (mock service)")
+        let xml = """
+        <tt xmlns="http://www.w3.org/ns/ttml"><head><metadata><text>翻译</text></metadata></head>
+        <body><div>
+        <p begin="2.00" end="6.00"><span begin="2.0s" end="3.2s">One</span> <span begin="3.2s" end="6s">line</span></p>
+        <p begin="00:08.500" end="0:00:10.530"><span>晚</span><span>风</span></p>
+        <p><span begin="12000ms" end="13.5">星光</span></p>
+        </div></body></tt>
+        """
+        let official = TimedText.parse(xml)!
+        precondition(official.lines.count == 3 && official.current(at: 2) == "One line")
+        precondition(official.current(at: 6) == "One line" && official.current(at: 8.5) == "晚风")
+        precondition(official.cue(at: 8.49, duration: 20) == ("One line", 1))
+        precondition(official.current(at: 11) == "晚风" && official.current(at: 1.99).isEmpty)
+        precondition(official.current(at: 12.5) == "星光" && official.current(at: 13.6).isEmpty)
+        precondition(official.cue(at: 2.1, duration: 20).progress == 0)
+        precondition(abs(official.cue(at: 4, duration: 20).progress - 0.5) < 0.001)
+        precondition(official.cue(at: 5.9, duration: 20).progress == 1)
+        precondition(TimedText.parse("<tt><body><p>不含时间</p></body></tt>") == nil)
+        let meta: [String: Any] = ["name": "晚风", "artistName": "歌手", "durationInMillis": 213000, "albumName": "晴天"]
+        let appleSong = Song(title: "晚风", artist: "歌手", album: "晴天", duration: 213)
+        let different = Song(title: "星辰", artist: "歌手", album: "晴天", duration: 213)
+        for key in ["ttml", "ttmlLocalizations"] {
+            let item: [String: Any] = ["type": "songs", "attributes": meta,
+                 "relationships": ["syllable-lyrics": ["data": [["attributes": [key: xml]]]]]]
+            let json = try JSONSerialization.data(withJSONObject: ["data": [item]])
+            precondition(AppleLyrics.Matcher(appleSong).decode(json)?.lines == official.lines)
+            precondition(AppleLyrics.Matcher(different).decode(json) == nil)
+        }
+        print("OK: Apple Music metadata, TTML line and word timing, gaps, progress and mismatch rejection")
+        let lrc = Timeline("""
+        [ar:demo]
+        [00:05][00:12.34]重复句
+        [00:02.2]开头
+        [00:02.20]Opening
+        [00:04.000]
+        [01:20.567]<01:20.57>最后
+        [offset:+200]
+        """)
+        precondition(lrc.lines.count == 5 && lrc.lines.first?.text == "开头")
+        precondition(lrc.current(at: 1.99).isEmpty)
+        precondition(lrc.current(at: 2) == "开头")
+        precondition(lrc.cue(at: 4, duration: 100) == ("开头", 1))
+        let breaks = Timeline("[00:00]\n[00:02]前句\n[00:05]\n[00:15]\n[00:42]后句\n[00:45]")
+        precondition(breaks.current(at: 1).isEmpty && breaks.current(at: 45).isEmpty)
+        precondition(breaks.current(at: 42) == "后句")
+        precondition(breaks.cue(at: 41.99, duration: 60) == ("前句", 1))
+        precondition(breaks.current(at: 5) == "前句" && Timeline("").current(at: 5).isEmpty)
+        print("OK: instrumental holds, multiple blank cues, seeks, intro and outro")
+        precondition(lrc.current(at: 4.8) == "重复句")
+        precondition(lrc.index(at: 1.99) == -1 && lrc.index(at: 2) == 0)
+        precondition(lrc.index(at: 4) == 1 && lrc.lines[1].text.isEmpty)
+        precondition(lrc.index(at: 4.8) == 2 && lrc.index(at: 12.15) == 3)
+        precondition(lrc.lines[2].text == lrc.lines[3].text)
+        precondition(lrc.index(at: 90) == 4 && lrc.lines[4].text == "最后")
+        precondition(lrc.index(at: 2.5) == 0)
+        precondition(Timeline("[00:05]").lines.isEmpty && Timeline("plain text").lines.isEmpty)
+        let song = Song(title: "風", artist: "歌手", album: "藍", duration: 200)
+        func match(_ title: String, _ album: String, _ length: Double) -> Match {
+            Match(trackName: title, artistName: "歌手", albumName: album, duration: length,
+                  syncedLyrics: "[00:02]示例", instrumental: nil)
+        }
+        let candidates = [match("风", "蓝", 210), match("风 (Live)", "蓝", 200), match("风", "红", 201), match("风", "蓝", 200)]
+        precondition(Match.best(candidates, for: song)?.albumName == "蓝")
+        precondition(Match.best(Array(candidates.prefix(2)), for: song) == nil)
+        var sample = Playback(song: song, position: 4, playing: true, timestamp: 100)
+        precondition(sample.seconds(now: 102.5) == 6.5)
+        sample.playing = false
+        precondition(sample.seconds(now: 120) == 4)
+        sample.position = 2
+        precondition(sample.seconds(now: 122) == 2)
+        print("OK: LRC parser, offsets, seek, pause, matching")
+        if CommandLine.arguments.contains("--render") {
+            _ = NSApplication.shared
+            prefs.register(defaults: ["size": 28])
+            let oldCenter = prefs.string(forKey: "center")
+            let oldWidth = prefs.object(forKey: "panelWidth")
+            defer {
+                prefs.set(oldCenter, forKey: "center")
+                prefs.set(oldWidth, forKey: "panelWidth")
+            }
+            prefs.removeObject(forKey: "panelWidth")
+            prefs.removeObject(forKey: "center")
+            let panel = FloatingPanel()
+            let original = panel.frame
+            let screen = NSScreen.main!.visibleFrame
+            precondition(original.width == min(800, screen.width) && original.height == min(100, screen.height))
+            panel.orderFrontRegardless()
+            let target = NSPoint(x: screen.midX - original.width / 2 + 57, y: screen.midY - 38)
+            panel.setFrameOrigin(target)
+            try await Task.sleep(nanoseconds: 50_000_000)
+            var moved = panel.frame
+            precondition(moved != original)
+            let saved = NSPointFromString(prefs.string(forKey: "center") ?? "")
+            precondition(saved == NSPoint(x: moved.midX, y: moved.midY), "Did not save new coordinates")
+            let widthControl = panel.widthControl()
+            let widthSlider = widthControl.subviews.compactMap { $0 as? NSSlider }.first!
+            let maximum = Int(screen.width.rounded(.down))
+            precondition(widthSlider.minValue == 200 && widthSlider.maxValue == Double(maximum))
+            precondition(widthSlider.doubleValue == Double(original.width))
+            for requested in [200, maximum, 520, 670] {
+                widthSlider.doubleValue = Double(requested)
+                _ = widthSlider.sendAction(widthSlider.action, to: widthSlider.target)
+                let adjusted = panel.frame
+                precondition(adjusted.width == CGFloat(requested) && adjusted.height == moved.height)
+                precondition(adjusted.midX == moved.midX && adjusted.midY == moved.midY)
+                precondition(prefs.integer(forKey: "panelWidth") == requested)
+                for text in ["短句", String(repeating: "很长的一句", count: 18), "", "下一句"] {
+                    panel.lyrics.display(text)
+                    precondition(panel.frame == adjusted && panel.lyrics.bounds.size == adjusted.size)
+                }
+                let recovered = FloatingPanel()
+                precondition(recovered.frame == adjusted)
+                let restoredSlider = recovered.widthControl().subviews.compactMap { $0 as? NSSlider }.first!
+                precondition(restoredSlider.doubleValue == Double(requested))
+            }
+            precondition(!panel.lyrics.showingWidth)
+            moved = panel.frame
+            print("OK: 200, max, 520 and 670 pt; unchanged center, fixed height, persistent width")
+            for text in ["短句", String(repeating: "长句测试", count: 15), "", "回到短句"] {
+                panel.lyrics.display(text)
+                precondition(panel.frame == moved && panel.lyrics.bounds.size == moved.size)
+                precondition(panel.ignoresMouseEvents == text.isEmpty)
+            }
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+            precondition(panel.frame == moved)
+            panel.orderOut(nil)
+            let reopened = FloatingPanel()
+            precondition(reopened.frame == moved, "New panel must recover the moved position")
+            prefs.removeObject(forKey: "center")
+            reopened.restorePosition()
+            precondition(reopened.frame.width == moved.width && reopened.frame.midX == original.midX)
+            precondition(reopened.frame.midY == original.midY)
+            print("OK: fixed frame across long, short and empty lyrics, hide/show, move, reopen and reset")
+            let shortcut = Shortcut {
+                if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+            }
+            print("Shortcut registered:", shortcut.label)
+            if !shortcut.label.isEmpty {
+                // Test the application's Carbon handler directly, without posting any system keystrokes.
+                var id = EventHotKeyID(signature: 0x46754369, id: 1)
+                var event: EventRef?
+                precondition(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                                         GetCurrentEventTime(), 0, &event) == noErr)
+                defer { ReleaseEvent(event) }
+                precondition(SetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                               EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id) == noErr)
+                withExtendedLifetime(shortcut) {
+                    for visible in [true, false, true, false] {
+                        precondition(SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr)
+                        precondition(panel.isVisible == visible)
+                    }
+                }
+                print("OK: shortcut handler toggled window four times")
+            }
+            let script = NSAppleScript(source: Monitor.source)!
+            var info: NSDictionary?
+            guard script.compileAndReturnError(&info) else { print(info as Any); exit(1) }
+            let fixture = NSAppleScript(source: #"return {"song", "风", "歌手", "蓝", 210.5, true, 3.75}"#)!
+            let reply = Monitor.sample(fixture)
+            precondition(reply.song?.title == "风" && reply.song?.duration == 210.5 && reply.playing && reply.position == 3.75)
+            print("AppleScript compiled, player response decoded")
+            let overlay = Overlay(frame: NSRect(origin: .zero, size: FloatingPanel.defaultCanvas))
+            overlay.display("晚风穿过半开的窗")
+            precondition(overlay.textLayout().font.pointSize == 28)
+            let short = overlay.textLayout()
+            precondition(abs(short.origin.x + short.width / 2 - overlay.bounds.midX) < 1)
+            let scrolling = Overlay(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+            let long = "晚风吹过漫长的夏夜，灯光慢慢落进海面"
+            let control = SizeControl { panel.lyrics.needsDisplay = true }
+            let slider = control.subviews.compactMap { $0 as? NSSlider }.first!
+            for size in [14, 64, 28] {
+                slider.doubleValue = Double(size)
+                _ = slider.sendAction(slider.action, to: slider.target)
+                precondition(panel.frame == moved)
+                precondition(lyricSize == size && overlay.textLayout().font.pointSize == CGFloat(size))
+                for fraction in [0.0, 0.5, 0.5, 1, 0.25, 0] {
+                    scrolling.display(long, progress: fraction)
+                    let layout = scrolling.textLayout()
+                    precondition(layout.font.pointSize == CGFloat(size) && layout.width > layout.viewport.width)
+                    precondition(abs(layout.origin.x - (16 - (layout.width - 168) * fraction)) < 0.01)
+                    precondition(scrolling.frame.width == 200)
+                }
+                scrolling.display("短句")
+                let layout = scrolling.textLayout()
+                precondition(abs(layout.origin.x + layout.width / 2 - 100) < 1)
+            }
+            print("OK: fixed 14/28/64 pt through overflow, pause, seek and recenter")
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1600, pixelsHigh: 200,
+                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                        bytesPerRow: 0, bitsPerPixel: 0)!
+            rep.size = overlay.bounds.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            let flip = NSAffineTransform()
+            flip.translateX(by: 0, yBy: overlay.bounds.height)
+            flip.scaleX(by: 1, yBy: -1)
+            flip.concat()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: NSGraphicsContext.current!.cgContext, flipped: true)
+            overlay.draw(overlay.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            func checkTransparency(empty: Bool) {
+                let pixels = rep.bitmapData!
+                var ink = 0
+                for y in 0..<rep.pixelsHigh {
+                    for x in 0..<rep.pixelsWide where pixels[y * rep.bytesPerRow + x * 4 + 3] != 0 {
+                        precondition(x > 510 && x < 1090 && y > 54 && y < 146, "Unexpected decoration or background")
+                        ink += 1
+                    }
+                }
+                precondition(empty ? ink == 0 : ink > 1000)
+            }
+            checkTransparency(empty: false)
+            try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "Preview.png"))
+            overlay.display("")
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            overlay.draw(overlay.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            checkTransparency(empty: true)
+            print("OK: transparent margins, text only, blank between lyrics")
+        }
+    }
+
+    @MainActor static func checkAppearance() throws {
+        let keys = ["fadeIn", "fadeOut", "settingsGesture", "gradientDirection", "textRGB", "textEffect", "gradientEndRGB", "size", "panelWidth", "center"]
+        let original = keys.map { prefs.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, original) { prefs.set(value, forKey: key) } }
+        for key in keys { prefs.removeObject(forKey: key) }
+        prefs.set(30, forKey: "size")
+        prefs.set(730, forKey: "panelWidth")
+        let panel = FloatingPanel()
+        let editor = AppearancePanel(overlay: panel, shortcut: "⌃⌥L",
+                                     settings: { NSMenu() }, performAction: { _ in })
+        defer { editor.dismiss() }
+        let screen = NSScreen.main!.visibleFrame
+        editor.present(near: NSPoint(x: screen.midX, y: screen.maxY))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+        let view = editor.contentView!
+        func capture(_ name: String) throws {
+            view.layoutSubtreeIfNeeded()
+            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/" + name + ".png"))
+        }
+        try capture("Appearance")
+        editor.appearance = NSAppearance(named: .aqua)
+        try capture("AppearanceLight")
+        editor.appearance = nil
+        let rows = view.subviews.compactMap { $0 as? SizeControl }
+        let fields = rows.map { $0.value }
+        precondition(editor.isMovable)
+        func target(_ x: CGFloat, _ y: CGFloat) -> NSView? {
+            view.hitTest(view.convert(NSPoint(x: x, y: y), to: view.superview))
+        }
+        for (x, y) in [(36, 433), (178, 366), (8, 262), (34, 220)] {
+            precondition(target(CGFloat(x), CGFloat(y)) === view, "Expected drag area at \(x), \(y)")
+        }
+        for control in (view.subviews + rows.flatMap { $0.subviews }).compactMap({ $0 as? NSControl }) {
+            if control.isHidden { continue }; if let label = control as? NSTextField, !label.isEditable { continue }
+            let rect = control.convert(control.bounds, to: view)
+            let hit = target(rect.midX, rect.midY)
+            precondition(hit === control || hit?.isDescendant(of: control) == true, "Blocked \(control)")
+        }
+        print("OK: draggable title, preview, empty space and labels, controls retain mouse input")
+        func edit(_ index: Int, _ text: String, _ command: Selector?) {
+            let field = fields[index]
+            field.selectText(nil)
+            let input = field.currentEditor() as! NSTextView
+            input.insertText(text, replacementRange: input.selectedRange())
+            if let command { input.doCommand(by: command) }
+            else { editor.makeFirstResponder(nil) }
+        }
+        edit(0, "３１", #selector(NSResponder.insertNewline(_:)))
+        precondition(lyricSize == 31)
+        edit(1, "733", nil)
+        precondition(panel.frame.width == 733 && prefs.integer(forKey: "panelWidth") == 733)
+        edit(1, "940", #selector(NSResponder.cancelOperation(_:)))
+        precondition(panel.frame.width == 733 && fields[1].stringValue == "733")
+        edit(0, "test", nil)
+        precondition(lyricSize == 31 && fields[0].stringValue == "31")
+        edit(0, "999", nil)
+        precondition(lyricSize == 64 && fields[0].stringValue == "64")
+        print("OK: Return, focus loss, exact width, Esc, invalid input and range limits")
+        let buttons = view.subviews.compactMap { $0 as? NSButton }
+        func click(_ key: String) {
+            let button = buttons.first { $0.identifier?.rawValue == key }!
+            _ = button.sendAction(button.action, to: button.target)
+        }
+        for (name, rgb) in LyricStyle.presets {
+            let button = buttons.first { $0.toolTip == name }!
+            button.performClick(nil)
+            precondition(panel.lyrics.style.rgb == rgb && LyricStyle.load().rgb == rgb)
+        }
+        click("picker")
+        let picker = NSColorPanel.shared
+        picker.color = LyricStyle(rgb: 0x78BAFE).color
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        precondition(LyricStyle.load().rgb == 0x78BAFE && editor.isVisible)
+        picker.close()
+        let segments = view.subviews.compactMap { $0 as? NSSegmentedControl }.first { $0.segmentCount == 5 }!
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 600, bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let sample = "晚风穿过半开的窗"
+        let font = NSFont.systemFont(ofSize: 44, weight: .semibold)
+        let width = (sample as NSString).size(withAttributes: [.font: font]).width
+        for (i, effect) in LyricEffect.allCases.enumerated() {
+            segments.selectedSegment = i
+            _ = segments.sendAction(segments.action, to: segments.target)
+            precondition(panel.lyrics.style.effect == effect && LyricStyle.load().effect == effect)
+            let y = CGFloat(510 - i * 120)
+            panel.lyrics.style.draw(sample, font: font, at: NSPoint(x: 220, y: y), width: width, progress: 0.55)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        for i in LyricEffect.allCases.indices {
+            var ink = 0
+            for y in (120*i)..<(120*i+120) {
+                for x in 0..<rep.pixelsWide where rep.bitmapData![y * rep.bytesPerRow + x * 4 + 3] > 4 {
+                    precondition(x > 175 && x < 625, "Effect escaped text margins")
+                    ink += 1
+                }
+            }
+            precondition(ink > 1000 && ink < 31000, "Missing text or opaque background")
+        }
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Effects.png"))
+        segments.selectedSegment = 3
+        _ = segments.sendAction(segments.action, to: segments.target)
+        let stops = view.subviews.compactMap { $0 as? NSSegmentedControl }.first { $0.segmentCount == 2 }!
+        precondition(!stops.isHidden)
+        let previousEnd = panel.lyrics.style.resolvedEndRGB
+        buttons.first { $0.toolTip == "晴空" }!.performClick(nil)
+        precondition(LyricStyle.load().endRGB == previousEnd)
+        stops.selectedSegment = 1
+        _ = stops.sendAction(stops.action, to: stops.target)
+        buttons.first { $0.toolTip == "樱粉" }!.performClick(nil)
+        precondition(LyricStyle.load().endRGB == 0xFFA8D3 && LyricStyle.load().rgb == 0x80CDFF)
+        edit(0, "30", nil)
+        edit(1, "730", nil)
+        let directions = view.subviews.compactMap { $0 as? NSPopUpButton }.first!
+        precondition(!directions.isHidden)
+        for choice in GradientDirection.allCases {
+            directions.selectItem(at: choice.rawValue)
+            _ = directions.sendAction(directions.action, to: directions.target)
+            precondition(LyricStyle.load().direction == choice)
+            if choice == .down { try capture("Down") }
+            if choice == .downRight { try capture("Gradient") }
+        }
+        click("picker")
+        picker.color = LyricStyle(rgb: 0xFFA0B1).color
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        precondition(LyricStyle.load().endRGB == 0xFFA0B1 && LyricStyle.load().rgb == 0x80CDFF)
+        picker.close()
+        let lyrics = panel.lyrics
+        var opened = 0
+        lyrics.options = { opened += 1 }
+        for flags: NSEvent.ModifierFlags in [[], .option, .command] {
+            lyrics.rightMouseDown(with: NSEvent.mouseEvent(with: .rightMouseDown, location: .zero,
+                modifierFlags: flags, timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1)!)
+            precondition(opened == (flags == .command ? 1 : 0))
+        }
+        lyrics.transition(to: "上句", progress: 0, now: 0)
+        lyrics.transition(to: "上句", progress: 1, now: 1)
+        precondition(lyrics.opacity == 1 && !lyrics.fading)
+        lyrics.transition(to: "下句", progress: 0, now: 2)
+        lyrics.transition(to: "下句", progress: 0, now: 2.045)
+        precondition(lyrics.line == "上句" && abs(lyrics.opacity - 0.5) < 0.01)
+        lyrics.transition(to: "下句", progress: 0, now: 2.16)
+        precondition(lyrics.line == "下句" && abs(lyrics.opacity - 0.5) < 0.01)
+        lyrics.transition(to: "跳转", progress: 0, now: 2.17)
+        lyrics.transition(to: "跳转", progress: 0, now: 2.5)
+        precondition(lyrics.line == "跳转" && lyrics.opacity == 1 && !lyrics.fading)
+        print("OK: independent endpoints, Command-right-click, fade and seek")
+        prefs.set(SettingsGesture.optionShift.rawValue, forKey: "settingsGesture")
+        precondition(SettingsGesture.current.matches([.option,.shift]) && !SettingsGesture.current.matches(.command))
+        precondition(!SettingsGesture.disabled.matches([]))
+        edit(2, "400", nil)
+        edit(3, "200", nil)
+        lyrics.transition(to: "自定义", progress: 0, now: 3)
+        lyrics.transition(to: "自定义", progress: 0, now: 3.1)
+        precondition(lyrics.line == "跳转" && abs(lyrics.opacity - 0.5) < 0.001)
+        lyrics.transition(to: "自定义", progress: 0, now: 3.4)
+        precondition(lyrics.line == "自定义" && abs(lyrics.opacity - 0.5) < 0.001)
+        edit(2, "0", nil)
+        edit(3, "0", nil)
+        lyrics.transition(to: "瞬间", progress: 0, now: 4)
+        precondition(lyrics.line == "瞬间" && !lyrics.fading && lyrics.opacity == 1)
+        print("OK: custom fade times, zero duration, eight directions and alternate right-click")
+        click("resetStyle")
+        precondition(panel.lyrics.style == LyricStyle() && LyricStyle.load() == LyricStyle())
+        print("OK: presets, continuous system color picker, effects, saving, reset")
+    }
+
+    @MainActor static func checkShortcut() {
+        let suite = "local.fuci.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var shortcut: Shortcut? = Shortcut(defaults: defaults) {}
+        let previous = shortcut!.current!
+        let flags: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+        let chosen = KeyCombo(code: UInt32(kVK_ANSI_J), flags: UInt32(controlKey | optionKey | shiftKey | cmdKey), name: "J")
+        func press(_ window: NSWindow, _ code: Int, _ chars: String, _ modifiers: NSEvent.ModifierFlags = []) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                         windowNumber: window.windowNumber, context: nil, characters: chars,
+                                         charactersIgnoringModifiers: chars, isARepeat: false, keyCode: UInt16(code))!
+            window.sendEvent(event)
+        }
+        func edit(_ body: @escaping (NSWindow) -> Void) {
+            let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
+                guard let window = NSApp.modalWindow as? ShortcutEditor else { fatalError("Missing editor") }
+                body(window)
+            }
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            let timeout = Timer(timeInterval: 3, repeats: false) { _ in fatalError("Editor did not close") }
+            RunLoop.main.add(timeout, forMode: .modalPanel)
+            shortcut!.edit()
+            timeout.invalidate()
+        }
+        edit { w in
+            press(w, kVK_ANSI_J, "j")
+            let buttons = w.contentView!.subviews.compactMap { $0 as? NSButton }
+            precondition(!buttons.first { $0.title == "保存" }!.isEnabled)
+            press(w, kVK_ANSI_J, "j", flags)
+            precondition(buttons.first { $0.title == "保存" }!.isEnabled)
+            press(w, kVK_Escape, "")
+        }
+        precondition(shortcut!.current == previous)
+        edit { w in
+            press(w, kVK_ANSI_J, "j", flags)
+            press(w, kVK_Return, "\r")
+        }
+        precondition(shortcut!.current == chosen)
+        shortcut = nil
+        shortcut = Shortcut(defaults: defaults) {}
+        precondition(shortcut!.current == chosen)
+        let secondKey = KeyCombo(code: UInt32(kVK_ANSI_P), flags: chosen.flags, name: "P")
+        var second: Shortcut? = Shortcut(defaults: defaults, forSettings: true) {}
+        precondition(second!.current == nil && !second!.save(chosen))
+        precondition(second!.save(secondKey), "Second hotkey failed")
+        precondition(!shortcut!.save(secondKey) && shortcut!.current == chosen)
+        second = nil
+        var opened = false
+        second = Shortcut(defaults: defaults, forSettings: true) { opened = true }
+        precondition(second!.current == secondKey)
+        var id = EventHotKeyID(signature: 0x46754373, id: 1)
+        var event: EventRef?
+        precondition(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                                 GetCurrentEventTime(), 0, &event) == noErr)
+        defer { ReleaseEvent(event) }
+        precondition(SetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                      EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id) == noErr)
+        precondition(SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr && opened)
+        second!.clearSettingsKey()
+        precondition(second!.current == nil && defaults.data(forKey: "settingsShortcut") == nil)
+        print("OK: independent global hotkeys, conflicts, dispatch, persistence and removal")
+        var occupied: EventHotKeyRef?
+        let reserved = EventHotKeyID(signature: 0x74657374, id: 8)
+        let result = RegisterEventHotKey(UInt32(kVK_ANSI_K), chosen.flags, reserved, GetApplicationEventTarget(),
+                                         OptionBits(kEventHotKeyExclusive), &occupied)
+        precondition(result == noErr)
+        defer { if let occupied { UnregisterEventHotKey(occupied) } }
+        edit { w in
+            press(w, kVK_ANSI_K, "k", flags)
+            press(w, kVK_Return, "\r")
+            precondition(w.contentView!.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("已占用") })
+            press(w, kVK_Escape, "")
+        }
+        precondition(shortcut!.current == chosen)
+        edit { w in
+            let reset = w.contentView!.subviews.compactMap { $0 as? NSButton }.first { $0.title == "恢复默认" }!
+            reset.performClick(nil)
+            precondition(w.contentView!.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == KeyCombo.standard.label })
+            press(w, kVK_Escape, "")
+        }
+        precondition(shortcut!.save(previous))
+        print("OK: modal recorder, invalid input, cancel, save, reload, conflict retention, default button and restore")
+    }
+}
