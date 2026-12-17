@@ -67,8 +67,11 @@ final class Shortcut {
     private var key: EventHotKeyRef?
     private var handler: EventHandlerRef?
     let forSettings: Bool
-    private var signature: OSType { forSettings ? 0x46754373 : 0x46754369 }
-    private var preference: String { forSettings ? "settingsShortcut" : "toggleShortcut" }
+    private static var nextSignature: UInt32 = 0x4C790000
+    private let signature: OSType
+    let customTitle: String?
+    let preference: String
+    var optional: Bool { forSettings || customTitle != nil }
     private let defaults: UserDefaults
     private let action: () -> Void
     private var activeID: UInt32 = 0
@@ -76,7 +79,14 @@ final class Shortcut {
     private weak var editor: ShortcutEditor?
     var label: String { current?.label ?? "" }
 
-    init(defaults: UserDefaults = .standard, forSettings: Bool = false, action: @escaping () -> Void) {
+    init(defaults: UserDefaults = .standard, forSettings: Bool = false,
+         custom: (key: String, title: String)? = nil, action: @escaping () -> Void) {
+        if custom != nil {
+            Self.nextSignature &+= 1
+            signature = Self.nextSignature
+        } else { signature = forSettings ? 0x46754373 : 0x46754369 }
+        customTitle = custom?.title
+        preference = custom?.key ?? (forSettings ? "settingsShortcut" : "toggleShortcut")
         self.forSettings = forSettings
         self.defaults = defaults
         self.action = action
@@ -97,7 +107,7 @@ final class Shortcut {
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return }
         let saved = defaults.data(forKey: preference).flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) }
-        let candidates: [KeyCombo?] = forSettings ? [saved] : [saved, .standard, .fallback]
+        let candidates: [KeyCombo?] = optional ? [saved] : [saved, .standard, .fallback]
         for combo in candidates.compactMap({ $0 }) {
             if register(combo) { break }
         }
@@ -125,8 +135,8 @@ final class Shortcut {
         return true
     }
 
-    func clearSettingsKey() {
-        guard forSettings else { return }
+    func clearOptionalKey() {
+        guard optional else { return }
         if let key { UnregisterEventHotKey(key) }
         key = nil
         current = nil
@@ -163,7 +173,7 @@ final class ShortcutEditor: NSPanel {
         self.shortcut = shortcut
         super.init(contentRect: NSRect(x: 0, y: 0, width: 410, height: 208),
                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        title = shortcut.forSettings ? "打开或关闭设置的快捷键" : "显示或隐藏歌词的快捷键"
+        title = shortcut.customTitle ?? (shortcut.forSettings ? "打开或关闭设置的快捷键" : "显示或隐藏歌词的快捷键")
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         level = .modalPanel
@@ -196,7 +206,7 @@ final class ShortcutEditor: NSPanel {
             control.action = action
             contentView?.addSubview(control)
         }
-        button(NSButton(), shortcut.forSettings ? "清除快捷键" : "恢复默认", 15, 103, #selector(reset))
+        button(NSButton(), shortcut.optional ? "清除快捷键" : "恢复默认", 15, 103, #selector(reset))
         button(NSButton(), "取消", 220, 82, #selector(cancel))
         button(saveButton, "保存", 304, 90, #selector(commit))
         saveButton.keyEquivalent = "\r"
@@ -223,8 +233,8 @@ final class ShortcutEditor: NSPanel {
         hint.stringValue = combo == nil ? "请搭配 ⌘、⌥ 或 ⌃ 使用，避免影响正常输入。" : "按回车保存，按 Esc 取消，或继续按键修改。"
     }
     @objc private func reset() {
-        if shortcut?.forSettings == true {
-            shortcut?.clearSettingsKey()
+        if shortcut?.optional == true {
+            shortcut?.clearOptionalKey()
             NSApp.stopModal(withCode: .OK)
         } else { record(.standard) }
     }

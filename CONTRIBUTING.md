@@ -1,6 +1,6 @@
 # 构建和参与开发
 
-安装 macOS 14 或更高版本及带有 macOS 14 SDK 或更新版本的 Xcode Command Line Tools。项目直接调用 Swift 编译器，无需下载 Swift 包。可选的网易云音乐支持需要 `brew install media-control`。只用 Apple Music 时可以跳过。
+安装 macOS 14 或更高版本及带有 macOS 14.2 SDK 或更新版本的 Xcode Command Line Tools。项目直接调用 Swift 编译器，无需下载 Swift 包。可选的网易云音乐支持需要 `brew install media-control`。只用 Apple Music 时可以跳过。
 
 ## 从源码运行
 
@@ -11,7 +11,7 @@ cd Lyra
 open dist/Lyra.app
 ```
 
-如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.15.0`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
+如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.16.2`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
 
 ## 代码结构
 
@@ -22,6 +22,8 @@ open dist/Lyra.app
 | `Sources/AppleLyrics.swift`、`Sources/Lyrics.swift` | TTML 与 LRC 解析、时间轴和在线匹配 |
 | `Sources/Overlay.swift`、`Sources/Typography.swift` | 窗口定位、滚动、切句动画和文字绘制 |
 | `Sources/AppVolume.swift`、`Sources/Gain.c` | 分应用音量、Core Audio 路由和实时立体声处理。用 `./test.sh` 运行模拟音频测试 |
+| `Sources/VolumeKeys.swift` | 识别按住的编号、匹配系统音量键、保存绑定与显示提示 |
+| `Sources/MusicVolume.swift` | 在独立队列通过 Apple Events 读写「音乐」音量 |
 | `Sources/NowPlaying.swift` | 菜单栏播放卡片、封面和播放器控制 |
 | `Sources/Appearance.swift` | 外观面板、预览与选色 |
 | `Sources/Shortcut.swift`、`Sources/LoginItem.swift` | 全局快捷键和登录启动 |
@@ -36,6 +38,8 @@ open dist/Lyra.app
 ./test.sh --render
 ./test.sh --shortcut
 ```
+
+`--shortcut` 使用临时偏好验证空列表、编号绑定和恢复、冲突、长按、静音与慢速写入。测试不会向系统发送实体音量键。发布前还应在授权后的 Mac 上手动验证音量变化、切换应用和解除绑定。
 
 第一项是离线测试。其余四项需在已登录的 macOS 桌面运行，会短暂显示测试窗口、调用选色盘或注册测试快捷键。`--render` 会重新生成 Preview.png。登录启动使用模拟服务测试。可选的 `./test.sh --online` 和 `./test.sh --netease` 会向外部服务查询示例曲目。
 

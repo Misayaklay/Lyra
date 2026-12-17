@@ -21,14 +21,30 @@ enum AudioTargets {
         !app.isEmpty && (id == app || id == app + ".helper" || id == app + ".Helper" || id.hasPrefix(app + ".helper.") || id.hasPrefix(app + ".Helper."))
     }
     @available(macOS 14.2, *)
-    static func processes(_ app: String) -> [AudioObjectID] {
+    private static func processIDs() -> [AudioObjectID] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
         var bytes: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(UInt32(kAudioObjectSystemObject), &address, 0, nil, &bytes) == noErr, bytes > 0 else { return [] }
         var ids = [UInt32](repeating: 0, count: Int(bytes)/4)
         guard AudioObjectGetPropertyData(UInt32(kAudioObjectSystemObject), &address, 0, nil, &bytes, &ids) == noErr else { return [] }
-        return ids.prefix(Int(bytes)/4).filter { belongs(string($0, kAudioProcessPropertyBundleID) ?? "", to: app) }.sorted()
+        return Array(ids.prefix(Int(bytes)/4))
+    }
+    @available(macOS 14.2, *)
+    static func activeApps(_ running: [String]) -> Set<String> {
+        var active = Set<String>()
+        for process in processIDs() {
+            var output: UInt32 = 0
+            guard property(process,kAudioProcessPropertyIsRunningOutput,&output,4), output != 0,
+                  let id = string(process,kAudioProcessPropertyBundleID),
+                  let app = running.first(where: { belongs(id,to:$0) }) else { continue }
+            active.insert(app)
+        }
+        return active
+    }
+    @available(macOS 14.2, *)
+    static func processes(_ app: String) -> [AudioObjectID] {
+        processIDs().filter { belongs(string($0, kAudioProcessPropertyBundleID) ?? "", to: app) }.sorted()
     }
 }
 
@@ -88,10 +104,16 @@ private final class Mixer {
     private var routes: [String:VolumeRoute] = [:]
     private var levels: [String:Int] = [:]
     private var watch: DispatchSourceTimer?
-    func apply(_ app: String, _ level: Int) -> Bool {
+    func apply(_ app: String, _ level: Int, rescan: Bool = false) -> Bool {
         if level == 100 {
             routes[app] = nil
             levels[app] = nil
+            return true
+        }
+        // The watchdog checks process and output changes independently of key repeat.
+        if !rescan, let route = routes[app], FCGainStatus(route.gain) >= 0 {
+            FCGainSet(route.gain, Float(level)/100)
+            levels[app] = level
             return true
         }
         let ids = AudioTargets.processes(app)
@@ -131,7 +153,7 @@ private final class Mixer {
             } else if route.ids != ids {
                 AppVolumes.queue.async {
                     guard self.levels[app] == level else { return }
-                    if !self.apply(app, level) { self.stop(app, failed: true) }
+                    if !self.apply(app, level, rescan: true) { self.stop(app, failed: true) }
                 }
             }
         }
@@ -148,7 +170,11 @@ final class AppVolumes {
     private var revisions: [String:Int] = [:]
     private var pending = Set<String>()
     private let views = NSHashTable<VolumeBar>.weakObjects()
+    private var feedback: [String:(Int?) -> Void] = [:]
+    private var waiting: [VolumeCommand] = []
     private var reading = false
+    private var musicWrittenAt = -Double.infinity
+    var musicRequest: (Int?) -> Int? = MusicVolume.request
     private var lastRead = Date.distantPast
     var live = true
     func attach(_ view: VolumeBar) { views.add(view) }
@@ -164,22 +190,60 @@ final class AppVolumes {
         levels[id] = nil
         refresh(id, error: failed)
     }
+    func adjust(_ app: String, _ command: VolumeCommand, feedback report: @escaping (Int?) -> Void) {
+        feedback[app] = report
+        if app == Self.music && live && !pending.contains(app) &&
+           (levels[app] == nil || ProcessInfo.processInfo.systemUptime - musicWrittenAt > 0.45) {
+            waiting.append(command)
+            readMusic()
+            return
+        }
+        applyCommands(app,[command])
+    }
+    private func applyCommands(_ app: String, _ commands: [VolumeCommand]) {
+        guard var value = level(app) else { feedback.removeValue(forKey:app)?(nil); return }
+        for key in commands {
+            switch key {
+            case .up: value = min(100,value + 5)
+            case .down: value = max(0,value - 5)
+            case .mute:
+                if value > 0 { previous[app] = value; value = 0 }
+                else { value = previous[app] ?? 50 }
+            }
+        }
+        if level(app) == value {
+            feedback[app]?(value)
+            if !pending.contains(app) { feedback[app] = nil }
+            return
+        }
+        set(app,value,fromKey:true)
+        // Report the requested level now. Only issue a correction if the write fails.
+        feedback[app]?(value)
+        if !live { feedback[app] = nil }
+    }
     func readMusic() {
         let id = Self.music
-        guard live, !reading, !pending.contains(id), Date().timeIntervalSince(lastRead) > 1.2,
-              views.allObjects.contains(where: { $0.app == id && $0.window?.isVisible == true && !$0.isHiddenOrHasHiddenAncestor })
+        guard live, !reading, !pending.contains(id), !waiting.isEmpty || (Date().timeIntervalSince(lastRead) > 1.2 &&
+              views.allObjects.contains(where: { $0.app == id && $0.window?.isVisible == true && !$0.isHiddenOrHasHiddenAncestor }))
               else { return }
         lastRead = Date()
         reading = true
         let version = revisions[id]
-        Self.queue.async {
-            let data = PlayerBridge.run(Bundle.main.executablePath, ["--transport","volume"])
-            let level = data.flatMap { String(data: $0, encoding: .utf8) }.flatMap { Int($0) }
+        MusicVolume.queue.async {
+            let level = self.musicRequest(nil)
             DispatchQueue.main.async {
                 self.reading = false
-                guard self.revisions[id] == version else { return }
+                guard self.revisions[id] == version else {
+                    if !self.waiting.isEmpty { self.readMusic() }
+                    return
+                }
                 self.levels[id] = level
                 self.refresh(id, error: level == nil)
+                if !self.waiting.isEmpty {
+                    let commands = self.waiting
+                    self.waiting.removeAll()
+                    self.applyCommands(id,commands)
+                }
             }
         }
     }
@@ -188,7 +252,11 @@ final class AppVolumes {
         if value > 0 { previous[app] = value }
         set(app, value == 0 ? (previous[app] ?? 50) : 0)
     }
-    func set(_ app: String, _ value: Int) {
+    func set(_ app: String, _ value: Int, fromKey: Bool = false) {
+        if !fromKey {
+            feedback[app] = nil
+            if app == Self.music { waiting.removeAll() }
+        }
         guard !app.isEmpty else { return }
         let level = min(100, max(0, value))
         levels[app] = level
@@ -201,10 +269,11 @@ final class AppVolumes {
     private func submit(_ app: String) {
         guard let level = levels[app] else { return }
         let revision = revisions[app]
-        Self.queue.async {
+        let queue = app == Self.music ? MusicVolume.queue : Self.queue
+        queue.async {
             let success: Bool
             if app == Self.music {
-                success = PlayerBridge.run(Bundle.main.executablePath, ["--transport","set-volume",String(level)]) != nil
+                success = self.musicRequest(level) != nil
             } else if #available(macOS 14.2, *) {
                 success = Mixer.shared.apply(app, level)
                 if !success { _ = Mixer.shared.apply(app, 100) }
@@ -212,7 +281,13 @@ final class AppVolumes {
             DispatchQueue.main.async {
                 if self.revisions[app] != revision { self.submit(app); return }
                 self.pending.remove(app)
-                if !success { self.reset(app, failed: true) }
+                let report = self.feedback.removeValue(forKey:app)
+                if !success {
+                    self.reset(app, failed: true)
+                    report?(nil)
+                } else if app == Self.music {
+                    self.musicWrittenAt = ProcessInfo.processInfo.systemUptime
+                }
             }
         }
     }

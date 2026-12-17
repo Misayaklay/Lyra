@@ -16,6 +16,7 @@ private final class TestLogin: LoginService {
 @main struct Checks {
     static func main() async throws {
         let args = CommandLine.arguments
+        checkVolumeKeys()
         if args.contains("--netease") {
             let yellow = Song(title: "Yellow", artist: "Coldplay", album: "Parachutes", duration: 267)
             let raw = try await NetEaseLyrics.online(yellow)
@@ -33,6 +34,10 @@ private final class TestLogin: LoginService {
         if args.contains("--live-list") {
             _ = NSApplication.shared
             NSApp.setActivationPolicy(.accessory)
+            if #available(macOS 14.2, *) {
+                let apps = AudioTargets.activeApps(NowPlayingPanel.runningIDs())
+                print("Audio output apps:",apps.count,"Music:",apps.contains(AppVolumes.music),"Edge:",apps.contains("com.microsoft.edgemac"))
+            }
             let live = NowPlayingPanel.collect(NowPlayingPanel.runningIDs())
             let card = NowPlayingPanel()
             card.loadCover = { _, _ in nil }
@@ -65,6 +70,7 @@ private final class TestLogin: LoginService {
         if args.contains("--shortcut") {
             _ = NSApplication.shared
             NSApp.setActivationPolicy(.accessory)
+            checkVolumeBurst()
             checkShortcut()
             return
         }
@@ -649,12 +655,134 @@ private final class TestLogin: LoginService {
         print("OK: presets, continuous system color picker, effects, saving, reset")
     }
 
+    @MainActor static func checkVolumeKeys() {
+        let music = AppVolumes.music, edge = "com.microsoft.edgemac"
+        var r = VolumeRouting([:])
+        precondition(r.next == 1 && r.bind(music,1))
+        precondition(r.next == 2 && r.bind(edge,2))
+        precondition(!r.bind(edge,1))
+        let suite = "local.fuci.keys." + UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        defaults.set(r.bindings,forKey:"volumeControlNumbers")
+        r = VolumeRouting(defaults.dictionary(forKey:"volumeControlNumbers") as? [String:Int] ?? [:])
+        let mixer = AppVolumes()
+        mixer.live = false
+        mixer.set(music,40)
+        mixer.set(edge,65)
+        var count = 0
+        func send(_ code: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
+            r.consume(data:code,flags:flags) { app,key in
+                mixer.adjust(app,key) { value in
+                    count += 1
+                    precondition(value == mixer.level(app))
+                }
+            }
+        }
+        precondition(!send(0x0a00,[]) && !send(0x0a00,[.command,.option]))
+        precondition(!send(0x100a00,.control) && !send(0x0a00,.control))
+        func digit(_ number: Int, _ down: Bool = true, _ flags: NSEvent.ModifierFlags = .control) -> Bool {
+            r.digit(code:VolumeRouting.codes[number], down:down, repeating:false, flags:flags)
+        }
+        precondition(!digit(1,true,[]) && !digit(3) && !digit(2,true,[.control,.shift]))
+        precondition(digit(1))
+        precondition(send(0x0a00,[.control,.function,.capsLock]))
+        precondition(send(0x0a01,.control) && mixer.level(music) == 50)
+        precondition(send(0x0a01,[]) && send(0x0b00,[]) && count == 2)
+        precondition(digit(1,false,[]) && !send(0x0a00,.control))
+        precondition(digit(2))
+        precondition(send(0x10a00,.control) && mixer.level(edge) == 60)
+        precondition(send(0x70a00,.control) && send(0x70a01,.control))
+        precondition(mixer.level(edge) == 0 && count == 4 && send(0x70b00,[]))
+        precondition(send(0x70a00,.control) && mixer.level(edge) == 60)
+        precondition(mixer.level(music) == 50 && digit(2,false) && r.bind(edge,nil) && r.next == 2 && !digit(2) && digit(1))
+        mixer.set(music,98)
+        precondition(send(0x0a00,.control) && mixer.level(music) == 100)
+        print("OK: volume routing, conflicts, defaults reload, repeat, key-up, mute, clamp and pass-through")
+    }
+
+    @MainActor static func checkVolumeBurst() {
+        let mixer = AppVolumes()
+        let id = AppVolumes.music
+        let gate = DispatchSemaphore(value:0)
+        var reads = 0
+        var writes = [Int]()
+        mixer.musicRequest = { value in
+            guard let value else { reads += 1; return 40 }
+            if writes.isEmpty { precondition(gate.wait(timeout:.now()+2) == .success) }
+            writes.append(value)
+            return value
+        }
+        var shown = [Int]()
+        func press() { mixer.adjust(id,.up) { shown.append($0 ?? -1) } }
+        func wait(_ done: () -> Bool) {
+            let end = Date().addingTimeInterval(1)
+            while !done() && Date() < end { RunLoop.main.run(until:Date().addingTimeInterval(0.005)) }
+            precondition(done())
+        }
+        press()
+        wait { shown == [45] }
+        for _ in 0..<4 { press() }
+        precondition(shown == [45,50,55,60,65])
+        gate.signal()
+        wait { MusicVolume.queue.sync { writes == [45,65] } }
+        RunLoop.main.run(until:Date().addingTimeInterval(0.02))
+        press()
+        precondition(shown.last == 70)
+        wait { MusicVolume.queue.sync { reads == 1 && writes == [45,65,70] } }
+        print("OK: feedback before slow write, coalescing, one read per burst")
+    }
+
     @MainActor static func checkShortcut() {
         let suite = "local.fuci.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         var shortcut: Shortcut? = Shortcut(defaults: defaults) {}
         let previous = shortcut!.current!
+        var routing = VolumeRouting([AppVolumes.music:1])
+        precondition(routing.digit(code:kVK_ANSI_1,down:true,repeating:false,flags:.control))
+        let media = NSEvent.otherEvent(with:.systemDefined,location:.zero,modifierFlags:.control,
+            timestamp:0,windowNumber:0,context:nil,subtype:8,data1:0x10a00,data2:-1)!
+        let converted = NSEvent(cgEvent:media.cgEvent!)!
+        var triggered = false
+        precondition(routing.consume(event:converted) { app,key in triggered = app == AppVolumes.music && key == .down })
+        precondition(triggered)
+        print("OK: system-defined volume event round trip without posting a real key")
+        let volumeKeys = VolumeKeys(defaults:defaults,live:false)
+        precondition(volumeKeys.menu(active:[]) {}.items.count == 1)
+        let menu = volumeKeys.menu(active:[AppVolumes.music]) {}
+        let music = menu.item(withTitle:"Apple Music")!.submenu!
+        precondition(music.item(withTitle:"选择编号")!.submenu!.items.count == 10 && music.item(withTitle:"绑定 ⌃1 + 音量键") != nil)
+        precondition(menu.item(withTitle:"Microsoft Edge") == nil && menu.item(withTitle:"网易云音乐") == nil)
+        func select(_ item: NSMenuItem) {
+            precondition(item.isEnabled && NSApp.sendAction(item.action!,to:item.target,from:item))
+        }
+        select(music.item(withTitle:"绑定 ⌃1 + 音量键")!)
+        let restored = VolumeKeys(defaults:defaults,live:false)
+        let next = restored.menu(active:[NetEaseMedia.bundleID]) {}
+        let offline = next.items.first { $0.title.contains("Apple Music") }!.submenu!
+        let newApp = next.item(withTitle:"网易云音乐")!.submenu!
+        precondition(newApp.item(withTitle:"绑定 ⌃2 + 音量键") != nil)
+        precondition(!newApp.item(withTitle:"选择编号")!.submenu!.items[0].isEnabled)
+        select(offline.item(withTitle:"更改编号")!.submenu!.items[9])
+        let changed = restored.menu(active:[]) {}
+        let saved = changed.items.first { $0.title.contains("⌃0") }!.submenu!
+        select(saved.item(withTitle:"解除编号绑定")!)
+        precondition(VolumeKeys(defaults:defaults,live:false).menu(active:[]) {}.items.count == 1)
+        print("OK: empty menu, first bind, app quit, reload, reserved numbers, change and unbind")
+        let action = music.items.first { $0.title.contains("调低音量") }!
+        let timer = Timer(timeInterval:0.1,repeats:false) { _ in
+            let editor = NSApp.modalWindow as! ShortcutEditor
+            precondition(editor.title == "Apple Music · 调低音量")
+            editor.record(KeyCombo(code:UInt32(kVK_ANSI_Q),flags:UInt32(cmdKey | optionKey | controlKey | shiftKey),name:"Q"))
+            editor.contentView!.subviews.compactMap { $0 as? NSButton }.first { $0.title == "保存" }!.performClick(nil)
+            if NSApp.modalWindow === editor { editor.close() }
+        }
+        RunLoop.main.add(timer,forMode:.modalPanel)
+        precondition(NSApp.sendAction(action.action!,to:action.target,from:action))
+        precondition(defaults.stringArray(forKey:"volumeKeyboardApps") == [AppVolumes.music])
+        precondition(volumeKeys.menu(active:[]) {}.items.first { $0.title.contains("Apple Music") }!.submenu!.items.contains { $0.title.contains("Q") })
+        print("OK: editable application menus and ordinary volume shortcut")
         let flags: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
         let chosen = KeyCombo(code: UInt32(kVK_ANSI_J), flags: UInt32(controlKey | optionKey | shiftKey | cmdKey), name: "J")
         func press(_ window: NSWindow, _ code: Int, _ chars: String, _ modifiers: NSEvent.ModifierFlags = []) {
@@ -708,7 +836,7 @@ private final class TestLogin: LoginService {
         precondition(SetEventParameter(event, EventParamName(kEventParamDirectObject),
                                       EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id) == noErr)
         precondition(SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr && opened)
-        second!.clearSettingsKey()
+        second!.clearOptionalKey()
         precondition(second!.current == nil && defaults.data(forKey: "settingsShortcut") == nil)
         print("OK: independent global hotkeys, conflicts, dispatch, persistence and removal")
         var occupied: EventHotKeyRef?

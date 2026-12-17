@@ -35,6 +35,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
     private var shortcut: Shortcut?
     private var settingsKey: Shortcut?
+    private var volumeKeys: VolumeKeys?
     private var adjustment = 0
     private var offset: Int {
         get { adjustment }
@@ -58,6 +59,7 @@ final class App: NSObject, NSApplicationDelegate {
             guard NSApp.modalWindow == nil else { return }
             self?.openAppearance(at: NSEvent.mouseLocation)
         }
+        volumeKeys = VolumeKeys()
         status.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
         nowPlaying.musicFallback = { [weak self] in self?.playback ?? Playback() }
         nowPlaying.command = { [weak self] command, player, song in
@@ -97,6 +99,7 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         shortcut = nil
         settingsKey = nil
+        volumeKeys = nil
         reader.stop()
         netease.stop()
         watchingApple?.cancel()
@@ -341,6 +344,16 @@ final class App: NSObject, NSApplicationDelegate {
         item("快捷键", "keys").submenu = keys
         item("显示或隐藏歌词    " + (shortcut?.current?.label ?? "未设置") + "…", "shortcut", into: keys)
         item("打开或关闭设置    " + (settingsKey?.current?.label ?? "未设置") + "…", "settingsKey", into: keys)
+        var active = Set<String>()
+        if #available(macOS 14.2, *) {
+            active = AudioTargets.activeApps(NowPlayingPanel.runningIDs())
+        }
+        if playback.song != nil {
+            active.insert(CardPlayback(playback).source.bundle)
+        }
+        item("分应用音量", "volumes", into: keys).submenu = volumeKeys?.menu(active:active) { [weak self] in
+            self?.appearance?.dismiss()
+        }
         keys.addItem(.separator())
         item("在歌词上打开设置", "", enabled: false, into: keys)
         for gesture in SettingsGesture.allCases {
