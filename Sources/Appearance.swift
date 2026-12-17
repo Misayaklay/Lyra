@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 private final class Swatch: NSButton {
     var ink = NSColor.white
@@ -26,8 +27,8 @@ private final class StylePreview: NSView {
         let darkInk = style.color.brightnessComponent < 0.46
         let colors = darkInk ? [0xE2E9F6, 0xF9E7E1] : [0x252A40, 0x37293F]
         NSGradient(colors: colors.map { LyricStyle(rgb: $0).color })?.draw(in: path, angle: -12)
-        let font = NSFont.systemFont(ofSize: 22, weight: .semibold)
-        let sample = "晚风穿过半开的窗"
+        let font = LyricFonts.font(22)
+        let sample = "Lyra · 晚风穿过半开的窗"
         let size = (sample as NSString).size(withAttributes: [.font: font])
         style.draw(sample, font: font, at: NSPoint(x: round(bounds.midX - size.width / 2),
                    y: round(bounds.midY - size.height / 2)), width: size.width, progress: 0.55)
@@ -53,6 +54,7 @@ private final class AppearanceBackground: NSVisualEffectView {
 final class AppearancePanel: NSPanel, NSWindowDelegate {
     private let overlay: FloatingPanel
     private let performAction: (String) -> Void
+    private let shortcuts: () -> NSMenu
     private let settings: () -> NSMenu
     private let preview = StylePreview()
     private let colorLabel = NSTextField(labelWithString: "字体颜色")
@@ -64,7 +66,13 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
     private var swatches: [Swatch] = []
     private let effects = NSSegmentedControl()
     private let visibility = NSButton()
-    private let shortcut: String
+    private var shortcut: String
+    private let fonts = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var outside: Any?
+    private var localClick: Any?
+    private let disclosure = NSButton()
+    private var rows: [SizeControl] = []
+    private static let collapsedKey = "lyricDimensionsCollapsed"
     private let sizeControl: SizeControl
     private let widthControl: SizeControl
     private var picking = false
@@ -72,14 +80,15 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
     private var style: LyricStyle { overlay.lyrics.style }
     override var canBecomeKey: Bool { true }
     init(overlay: FloatingPanel, shortcut: String, settings: @escaping () -> NSMenu,
-         performAction: @escaping (String) -> Void) {
+         shortcuts: @escaping () -> NSMenu, performAction: @escaping (String) -> Void) {
         self.overlay = overlay
         self.shortcut = shortcut
+        self.shortcuts = shortcuts
         self.settings = settings
         self.performAction = performAction
         sizeControl = SizeControl { [weak overlay] in overlay?.lyrics.needsDisplay = true }
         widthControl = overlay.widthControl()
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 362, height: 498),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 362, height: 568),
                    styleMask: [.borderless], backing: .buffered, defer: false)
         title = "Lyra · 歌词外观"
         isMovable = true
@@ -115,15 +124,37 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         }
         let titleLabel = NSTextField(labelWithString: "Lyra")
         titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
-        titleLabel.frame = NSRect(x: 19, y: 459, width: 76, height: 24)
+        titleLabel.frame = NSRect(x: 19, y: 529, width: 48, height: 24)
         background.addSubview(titleLabel)
-        button(visibility, "visible", "eye", "显示或隐藏歌词", 146, 457, 126)
+        let keys = NSButton()
+        button(keys, "shortcuts", "keyboard", "快捷键与分应用播放控制", 76, 527, 88)
+        keys.title = "  快捷键"
+        keys.imagePosition = .imageLeft
+        button(visibility, "visible", "eye", "显示或隐藏歌词", 146, 527, 126)
         updateVisibility()
-        button(NSButton(), "resetStyle", "arrow.counterclockwise", "恢复默认颜色与特效", 274, 457, 32)
-        button(NSButton(), "settings", "gearshape", "歌词与通用设置", 314, 457, 32)
-        preview.frame = NSRect(x: 20, y: 366, width: 322, height: 80)
+        button(NSButton(), "settings", "gearshape", "歌词与通用设置", 314, 527, 32)
+        preview.frame = NSRect(x: 20, y: 436, width: 322, height: 80)
         background.addSubview(preview)
-        let rows = [sizeControl, widthControl, overlay.heightControl(), FadeDuration.fadeIn.control(), FadeDuration.fadeOut.control()]
+        let caption = NSTextField(labelWithString: "字体")
+        caption.frame = NSRect(x: 22,y: 402,width: 40,height: 20)
+        background.addSubview(caption)
+        fonts.identifier = NSUserInterfaceItemIdentifier("lyricFont")
+        fonts.frame = NSRect(x: 60,y: 397,width: 204,height: 28)
+        fonts.setAccessibilityLabel("歌词字体")
+        fonts.target = self
+        fonts.action = #selector(selectFont)
+        LyricFonts.populate(fonts)
+        background.addSubview(fonts)
+        let load = NSButton(title: "导入…", target: self, action: #selector(importFonts))
+        load.frame = NSRect(x: 270,y: 395,width: 72,height: 32)
+        load.identifier = NSUserInterfaceItemIdentifier("importFonts")
+        background.addSubview(load)
+        button(disclosure, "dimensions", "chevron.down", "尺寸与淡入淡出", 20, 358, 322)
+        disclosure.imagePosition = .imageLeft
+        disclosure.alignment = .left
+        for view in background.subviews { view.autoresizingMask = [.minYMargin] }
+
+        rows = [sizeControl, widthControl, overlay.heightControl(), FadeDuration.fadeIn.control(), FadeDuration.fadeOut.control()]
         for (i, row) in rows.enumerated() {
             let y = 316 - i * 38
             row.value.nextKeyView = rows[(i + 1) % rows.count].value
@@ -184,6 +215,26 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         effects.setAccessibilityLabel("文字特效")
         background.addSubview(effects)
         refreshStyle()
+        setCollapsed(prefs.bool(forKey: Self.collapsedKey))
+    }
+
+    private func setCollapsed(_ collapsed: Bool) {
+        let symbol = collapsed ? "chevron.right" : "chevron.down"
+        disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        disclosure.title = "  尺寸与淡入淡出"
+        disclosure.toolTip = collapsed ? "展开字号、框宽、框高、淡入和淡出" : "收起尺寸与淡入淡出"
+        disclosure.setAccessibilityLabel(disclosure.toolTip)
+        guard rows.first?.isHidden != collapsed else { return }
+        let delta = rows.reduce(CGFloat.zero) { $0 + $1.frame.height } * (collapsed ? -1 : 1)
+        for row in rows { row.isHidden = collapsed }
+        var rect = frame
+        rect.origin.y -= delta
+        rect.size.height += delta
+        if isVisible, !collapsed, let visible = screen?.visibleFrame {
+            rect.origin.y = max(visible.minY + 6, rect.origin.y)
+        }
+        setFrame(rect, display: isVisible)
     }
 
     private func fitButton(_ button: NSButton, trailing: CGFloat) {
@@ -194,13 +245,61 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         button.frame = NSRect(x: trailing - width, y: button.frame.minY, width: width, height: 30)
     }
 
-    func updateVisibility() {
+    @objc private func selectFont() {
+        LyricFonts.selected = fonts.selectedItem?.representedObject as? String ?? ""
+        preview.needsDisplay = true
+        overlay.lyrics.fontChanged()
+    }
+
+    @objc private func importFonts() {
+        let panel = NSOpenPanel()
+        panel.title = "导入 Lyra 字体"
+        panel.allowedContentTypes = LyricFonts.formats.compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: self) { [weak self] response in
+            guard let self, response == .OK else { return }
+            var first: String?
+            var failed = [String]()
+            for file in panel.urls {
+                do {
+                    let name = try LyricFonts.add(file)
+                    if first == nil { first = name }
+                } catch { failed.append(file.lastPathComponent) }
+            }
+            if let first {
+                LyricFonts.selected = first
+                LyricFonts.populate(self.fonts)
+                self.selectFont()
+            }
+            if !failed.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "部分字体无法导入"
+                alert.informativeText = "请检查字体格式和文件完整性（单文件上限 128 MB）。\n" + failed.joined(separator: "、")
+                alert.beginSheetModal(for: self)
+            }
+        }
+    }
+
+    func resetStyle() {
+        fonts.selectItem(at: 0)
+        selectFont()
+        apply(LyricStyle())
+    }
+
+    func updateVisibility(shortcut newValue: String? = nil) {
+        if let newValue { shortcut = newValue }
         let hint = overlay.isVisible ? "隐藏歌词" : "显示歌词"
         visibility.image = NSImage(systemSymbolName: overlay.isVisible ? "eye" : "eye.slash", accessibilityDescription: hint)
         visibility.title = "  " + (shortcut.isEmpty ? hint : shortcut)
         visibility.imagePosition = .imageLeft
-        fitButton(visibility, trailing: 258)
-        visibility.toolTip = hint
+        fitButton(visibility, trailing: 296)
+        if visibility.frame.minX < 170 {
+            visibility.title = ""
+            visibility.imagePosition = .imageOnly
+            visibility.frame = NSRect(x: 264, y: visibility.frame.minY, width: 32, height: 30)
+        }
+        visibility.toolTip = shortcut.isEmpty ? hint : hint + "  " + shortcut
         visibility.setAccessibilityLabel(hint)
     }
 
@@ -214,9 +313,24 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
         makeFirstResponder(nil)
+        if outside == nil {
+            localClick = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
+                if let self, event.window === self.overlay, !self.inSettings, self.attachedSheet == nil,
+                   NSApp.modalWindow == nil, !(event.type == .rightMouseDown && SettingsGesture.current.matches(event.modifierFlags)) {
+                    self.dismiss()
+                }
+                return event
+            }
+            outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] _ in
+                guard let self, !self.inSettings, self.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+                self.dismiss()
+            }
+        }
     }
 
     func dismiss() {
+        if let outside { NSEvent.removeMonitor(outside); self.outside = nil }
+        if let localClick { NSEvent.removeMonitor(localClick); self.localClick = nil }
         makeFirstResponder(nil)
         if picking {
             let picker = NSColorPanel.shared
@@ -227,12 +341,9 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         }
         orderOut(nil)
     }
-    func windowDidResignKey(_ notification: Notification) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isKeyWindow, self.isVisible, !self.inSettings else { return }
-            if self.picking && NSColorPanel.shared.isVisible && NSApp.isActive { return }
-            self.dismiss()
-        }
+    deinit {
+        if let outside { NSEvent.removeMonitor(outside) }
+        if let localClick { NSEvent.removeMonitor(localClick) }
     }
     override func cancelOperation(_ sender: Any?) { dismiss() }
 
@@ -255,6 +366,10 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         guard let key = sender.identifier?.rawValue else { return }
         makeFirstResponder(nil)
         switch key {
+        case "dimensions":
+            let collapse = !rows[0].isHidden
+            setCollapsed(collapse)
+            prefs.set(collapse, forKey: Self.collapsedKey)
         case "picker":
             let picker = NSColorPanel.shared
             picking = true
@@ -265,14 +380,12 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
             picker.setTarget(self)
             picker.setAction(#selector(chooseColor(_:)))
             picker.makeKeyAndOrderFront(nil)
-        case "resetStyle":
-            apply(LyricStyle())
-        case "settings":
+        case "settings", "shortcuts":
             inSettings = true
-            settings().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+            let menu = key == "shortcuts" ? shortcuts() : settings()
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY), in: sender)
             inSettings = false
         default:
-            dismiss()
             performAction(key)
         }
     }

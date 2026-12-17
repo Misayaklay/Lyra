@@ -13,14 +13,46 @@ enum VolumeCommand: Int, CaseIterable {
     }
 }
 
+enum PlayerKey: Int, CaseIterable {
+    case toggle = 16, previous = 18, next = 17
+    case up = 0, down = 1, mute = 7
+
+    init?(systemCode: Int) {
+        // Apple keyboards also send NX_KEYTYPE_FAST / REWIND for the skip keys.
+        switch systemCode {
+        case 19: self = .next
+        case 20: self = .previous
+        default: self.init(rawValue: systemCode)
+        }
+    }
+
+    var transport: Transport? {
+        switch self {
+        case .toggle: return .toggle
+        case .previous: return .previous
+        case .next: return .next
+        case .up, .down, .mute: return nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .toggle: return "播放或暂停"
+        case .previous: return "上一首"
+        case .next: return "下一首"
+        case .up, .down, .mute: return VolumeCommand(rawValue: rawValue)!.label
+        }
+    }
+}
+
 struct VolumeRouting {
     static let flags: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
     static let numbers = [1,2,3,4,5,6,7,8,9,0]
     static let codes = [kVK_ANSI_0,kVK_ANSI_1,kVK_ANSI_2,kVK_ANSI_3,kVK_ANSI_4,
                         kVK_ANSI_5,kVK_ANSI_6,kVK_ANSI_7,kVK_ANSI_8,kVK_ANSI_9]
-    static func label(_ number: Int) -> String { "⌃" + String(number) + " + 音量键" }
+    static func label(_ number: Int) -> String { "⌃" + String(number) + " + 媒体键" }
     private(set) var bindings: [String:Int] = [:]
-    private var held: [VolumeCommand:String] = [:]
+    private var held: [PlayerKey:String] = [:]
     private var pressed: [Int] = []
     var next: Int? { Self.numbers.first { !bindings.values.contains($0) } }
 
@@ -52,21 +84,21 @@ struct VolumeRouting {
         pressed.append(n)
         return true
     }
-    mutating func consume(event: NSEvent, fire: (String,VolumeCommand) -> Void) -> Bool {
+    mutating func consume(event: NSEvent, fire: (String,PlayerKey) -> Void) -> Bool {
         guard event.type == .systemDefined, event.subtype.rawValue == 8 else { return false }
         return consume(data:event.data1, flags:event.modifierFlags, fire:fire)
     }
     // Keep ownership through key-up even when the modifier is released first.
     mutating func consume(data: Int, flags: NSEvent.ModifierFlags,
-                          fire: (String,VolumeCommand) -> Void) -> Bool {
-        guard let key = VolumeCommand(rawValue: (data >> 16) & 0xffff) else { return false }
+                          fire: (String,PlayerKey) -> Void) -> Bool {
+        guard let key = PlayerKey(systemCode: (data >> 16) & 0xffff) else { return false }
         switch (data >> 8) & 255 {
         case 0x0b: return held.removeValue(forKey: key) != nil
         case 0x0a:
             let number = flags.intersection(Self.flags) == .control ? pressed.last : nil
             if data & 1 != 0 {
                 guard let app = held[key] else { return false }
-                if key != .mute && number != nil && bindings[app] == number { fire(app,key) }
+                if (key == .up || key == .down) && number != nil && bindings[app] == number { fire(app,key) }
                 return true
             }
             held[key] = nil
@@ -83,11 +115,10 @@ final class VolumeKeys: NSObject {
     private let defaults: UserDefaults
     private let live: Bool
     private var routing: VolumeRouting
-    private var shortcuts: [String:[VolumeCommand:Shortcut]] = [:]
+    private var shortcuts: [String:[PlayerKey:Shortcut]] = [:]
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var retry: Timer?
-    private var dismiss: (() -> Void)?
     private let hud = VolumeFeedback()
     private var sequence = 0
     private static let preference = "volumeControlNumbers"
@@ -106,16 +137,16 @@ final class VolumeKeys: NSObject {
         routing = VolumeRouting(defaults.dictionary(forKey: Self.preference) as? [String:Int] ?? [:])
         super.init()
         for app in defaults.stringArray(forKey: Self.custom) ?? [] {
-            for key in VolumeCommand.allCases where defaults.data(forKey: preference(app,key)) != nil {
+            for key in PlayerKey.allCases where defaults.data(forKey: preference(app,key)) != nil {
                 _ = shortcut(app,key)
             }
         }
         updateTap()
     }
-    private func preference(_ app: String, _ key: VolumeCommand) -> String {
+    private func preference(_ app: String, _ key: PlayerKey) -> String {
         "volumeKey.\(key.rawValue).\(app)"
     }
-    private func shortcut(_ app: String, _ key: VolumeCommand) -> Shortcut {
+    private func shortcut(_ app: String, _ key: PlayerKey) -> Shortcut {
         if let existing = shortcuts[app]?[key] { return existing }
         let value = Shortcut(defaults: defaults, custom: (preference(app,key), name(app) + " · " + key.label)) { [weak self] in
             self?.perform(app,key)
@@ -123,7 +154,7 @@ final class VolumeKeys: NSObject {
         shortcuts[app, default: [:]][key] = value
         return value
     }
-    private func perform(_ app: String, _ command: VolumeCommand) {
+    private func perform(_ app: String, _ command: PlayerKey) {
         guard NSApp.modalWindow == nil else { return }
         sequence &+= 1
         let token = sequence
@@ -132,7 +163,18 @@ final class VolumeKeys: NSObject {
             hud.show(label,"未运行")
             return
         }
-        AppVolumes.shared.adjust(app, command) { [weak self] level in
+        if let transport = command.transport {
+            PlayerBridge.queue.async { [weak self] in
+                let result = PlayerBridge.sendShortcut(transport, app: app)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.sequence == token else { return }
+                    self.hud.show(label, result ?? command.label)
+                }
+            }
+            return
+        }
+        guard let volume = VolumeCommand(rawValue: command.rawValue) else { return }
+        AppVolumes.shared.adjust(app, volume) { [weak self] level in
             guard self?.sequence == token else { return }
             self?.hud.show(label, level.map { $0 == 0 ? "静音" : "\($0)%" } ?? "音量不可用")
         }
@@ -192,6 +234,14 @@ final class VolumeKeys: NSObject {
         }
     }
 
+    private final class NumberChoices: NSSegmentedControl {
+        var onChoose: ((Int) -> Void)?
+        @objc func choose() {
+            guard VolumeRouting.numbers.indices.contains(selectedSegment), isEnabled(forSegment: selectedSegment) else { return }
+            onChoose?(VolumeRouting.numbers[selectedSegment])
+        }
+    }
+
     private final class ActionItem: NSMenuItem {
         var run: (() -> Void)?
         @objc func invoke() { run?() }
@@ -214,13 +264,12 @@ final class VolumeKeys: NSObject {
         guard live else { return }
         updateTap()
         if !routing.bindings.isEmpty && tap == nil { permission() }
-        else { hud.show("系统音量键",routing.bindings.isEmpty ? "已停用" : "已保存") }
+        else { hud.show("系统媒体键",routing.bindings.isEmpty ? "已停用" : "已保存") }
     }
     private func permission() {
-        dismiss?()
         let alert = NSAlert()
-        alert.messageText = "启用组合音量键"
-        alert.informativeText = "请在「辅助功能」中允许 Lyra。授权前系统音量键仍会调节整机音量。按住 Control 和绑定的数字，再按音量键。已绑定的 Control + 数字会被占用。Lyra 不记录输入。也可直接使用普通快捷键。"
+        alert.messageText = "启用组合媒体键"
+        alert.informativeText = "请在「辅助功能」中允许 Lyra。授权前媒体键仍由系统处理。按住 Control 和绑定的数字，再按播放、切歌或音量键。已绑定的 Control + 数字会被占用。Lyra 不记录输入。也可直接使用普通快捷键。"
         alert.addButton(withTitle: "打开辅助功能")
         alert.addButton(withTitle: "稍后")
         NSApp.activate(ignoringOtherApps: true)
@@ -234,12 +283,11 @@ final class VolumeKeys: NSObject {
         if updated.bind(app,number) { save(updated) }
     }
 
-    func menu(active: Set<String>, dismiss: @escaping () -> Void) -> NSMenu {
-        self.dismiss = dismiss
+    func menu(active: Set<String>) -> NSMenu {
         updateTap()
         let menu = NSMenu()
         if live && !routing.bindings.isEmpty && tap == nil {
-            add(menu,"音量键未生效 · 打开辅助功能…") { [weak self] in self?.permission() }
+            add(menu,"媒体键未生效 · 打开辅助功能…") { [weak self] in self?.permission() }
         }
         let saved = Set(routing.bindings.keys).union(defaults.stringArray(forKey:Self.custom) ?? [])
         let apps = active.union(saved).subtracting(["", "local.fuci.lyrics"])
@@ -269,32 +317,42 @@ final class VolumeKeys: NSObject {
             if current == nil, let free = routing.next {
                 add(sub,"绑定 " + VolumeRouting.label(free)) { [weak self] in self?.assign(free,to:app) }
             }
+            add(sub,"支持播放 / 暂停、上一首、下一首和音量键")
             add(sub,"绑定后会占用 ⌃ + 数字，请避开桌面快捷键")
             let group = add(sub,current == nil ? "选择编号" : "更改编号")
-            group.isEnabled = true
-            let combos = NSMenu()
-            group.submenu = combos
-            for number in VolumeRouting.numbers {
-                let label = VolumeRouting.label(number)
+            let choices = NumberChoices(labels: VolumeRouting.numbers.map(String.init),trackingMode: .selectOne,
+                                        target: nil,action: nil)
+            choices.frame = NSRect(x: 0,y: 0,width: 310,height: 32)
+            choices.target = choices
+            choices.action = #selector(NumberChoices.choose)
+            choices.setAccessibilityLabel(group.title)
+            for (i,number) in VolumeRouting.numbers.enumerated() {
+                choices.setWidth(28,forSegment:i)
                 if let taken = routing.bindings.first(where: { $0.key != app && $0.value == number }) {
-                    add(combos,label + "    " + names[taken.key]!)
-                } else {
-                    add(combos,label,checked:current == number) { [weak self] in self?.assign(number,to:app) }
+                    choices.setEnabled(false,forSegment:i)
+                    choices.setToolTip(names[taken.key],forSegment:i)
                 }
+                if current == number { choices.selectedSegment = i }
             }
+            choices.onChoose = { [weak self,weak sub] n in
+                sub?.cancelTracking()
+                self?.assign(n,to:app)
+            }
+            group.isEnabled = true
+            group.view = choices
             if current != nil {
                 add(sub,"解除编号绑定") { [weak self] in self?.assign(nil,to:app) }
             }
             sub.addItem(.separator())
             add(sub,"普通快捷键 · 无需辅助功能")
-            for key in VolumeCommand.allCases {
+            for key in PlayerKey.allCases {
+                if key == .up { sub.addItem(.separator()) }
                 let label = shortcuts[app]?[key]?.current?.label ?? (defaults.data(forKey: preference(app,key)) == nil ? "未设置" : "已占用")
                 add(sub,key.label + "    " + label + "…") { [weak self] in
                     guard let self else { return }
-                    self.dismiss?()
                     self.shortcut(app,key).edit()
                     let ids = self.shortcuts.keys.filter { id in
-                        VolumeCommand.allCases.contains { self.defaults.data(forKey:self.preference(id,$0)) != nil }
+                        PlayerKey.allCases.contains { self.defaults.data(forKey:self.preference(id,$0)) != nil }
                     }
                     self.defaults.set(Array(ids),forKey:Self.custom)
                 }

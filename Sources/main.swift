@@ -93,7 +93,6 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidResignActive(_ notification: Notification) {
         if nowPlaying.isVisible { nowPlaying.dismiss() }
-        if let appearance, appearance.isVisible { appearance.dismiss() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -287,6 +286,7 @@ final class App: NSObject, NSApplicationDelegate {
         if let appearance, appearance.isVisible { appearance.dismiss(); return }
         let editor = AppearancePanel(overlay: panel, shortcut: shortcut?.label ?? "",
                                      settings: { [weak self] in self?.settingsMenu() ?? NSMenu() },
+                                     shortcuts: { [weak self] in self?.shortcutsMenu() ?? NSMenu() },
                                      performAction: { [weak self] in self?.performAction($0) })
         appearance = editor
         editor.present(near: point)
@@ -297,13 +297,7 @@ final class App: NSObject, NSApplicationDelegate {
         menu.autoenablesItems = false
         @discardableResult
         func item(_ title: String, _ key: String, checked: Bool = false, enabled: Bool = true, into parent: NSMenu? = nil) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: #selector(action(_:)), keyEquivalent: "")
-            item.representedObject = key
-            item.target = self
-            item.state = checked ? .on : .off
-            item.isEnabled = enabled
-            (parent ?? menu).addItem(item)
-            return item
+            menuItem(title, key, checked: checked, enabled: enabled, into: parent ?? menu)
         }
         if playback.error == -1743 || playback.error == -1744 {
             item("打开自动化权限设置…", "permission")
@@ -339,11 +333,25 @@ final class App: NSObject, NSApplicationDelegate {
             item("恢复原始时间", "reset", into: timing)
         }
         menu.addItem(.separator())
-        let keys = NSMenu()
-        keys.autoenablesItems = false
-        item("快捷键", "keys").submenu = keys
-        item("显示或隐藏歌词    " + (shortcut?.current?.label ?? "未设置") + "…", "shortcut", into: keys)
-        item("打开或关闭设置    " + (settingsKey?.current?.label ?? "未设置") + "…", "settingsKey", into: keys)
+        item("恢复默认字体、颜色与特效", "resetStyle")
+        item(loginItem.title, "login", checked: loginItem.checked)
+        menu.addItem(.separator())
+        item("退出 Lyra", "quit")
+        return menu
+    }
+
+    @discardableResult
+    private func menuItem(_ title: String, _ key: String, checked: Bool = false, enabled: Bool = true, into menu: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(action(_:)), keyEquivalent: "")
+        item.representedObject = key
+        item.target = self
+        item.state = checked ? .on : .off
+        item.isEnabled = enabled
+        menu.addItem(item)
+        return item
+    }
+
+    private func shortcutsMenu() -> NSMenu {
         var active = Set<String>()
         if #available(macOS 14.2, *) {
             active = AudioTargets.activeApps(NowPlayingPanel.runningIDs())
@@ -351,23 +359,21 @@ final class App: NSObject, NSApplicationDelegate {
         if playback.song != nil {
             active.insert(CardPlayback(playback).source.bundle)
         }
-        item("分应用音量", "volumes", into: keys).submenu = volumeKeys?.menu(active:active) { [weak self] in
-            self?.appearance?.dismiss()
-        }
+        let keys = volumeKeys?.menu(active: active) ?? NSMenu()
+        keys.autoenablesItems = false
         keys.addItem(.separator())
-        item("在歌词上打开设置", "", enabled: false, into: keys)
+        menuItem("显示或隐藏歌词    " + (shortcut?.current?.label ?? "未设置") + "…", "shortcut", into: keys)
+        menuItem("打开或关闭设置    " + (settingsKey?.current?.label ?? "未设置") + "…", "settingsKey", into: keys)
+        keys.addItem(.separator())
+        menuItem("在歌词上打开设置", "", enabled: false, into: keys)
         for gesture in SettingsGesture.allCases {
-            item(gesture.label, "gesture", checked: gesture == .current, into: keys).tag = gesture.rawValue
+            menuItem(gesture.label, "gesture", checked: gesture == .current, into: keys).tag = gesture.rawValue
         }
-        item(loginItem.title, "login", checked: loginItem.checked)
-        menu.addItem(.separator())
-        item("退出 Lyra", "quit")
-        return menu
+        return keys
     }
 
     @objc private func action(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
-        appearance?.dismiss()
         if key == "gesture" { prefs.set(sender.tag, forKey: "settingsGesture"); return }
         performAction(key)
     }
@@ -378,9 +384,11 @@ final class App: NSObject, NSApplicationDelegate {
         case "quit": NSApp.terminate(nil)
         case "permission": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
         case "visible": toggleVisibility(); return
+        case "resetStyle": appearance?.resetStyle(); return
         case "settingsKey": settingsKey?.edit(); return
         case "shortcut":
             shortcut?.edit()
+            appearance?.updateVisibility(shortcut: shortcut?.label ?? "")
             status.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
             return
         case "center":

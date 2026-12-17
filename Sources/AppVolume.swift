@@ -20,6 +20,32 @@ enum AudioTargets {
     static func belongs(_ id: String, to app: String) -> Bool {
         !app.isEmpty && (id == app || id == app + ".helper" || id == app + ".Helper" || id.hasPrefix(app + ".helper.") || id.hasPrefix(app + ".Helper."))
     }
+    // WebKit XPC services share bundle IDs across unrelated host apps.
+    // Resolve the optional system symbol at runtime and skip unknown owners.
+    private typealias ResponsiblePID = @convention(c) (pid_t) -> pid_t
+    private static let responsiblePID: ResponsiblePID? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                 "responsibility_get_pid_responsible_for_pid") else { return nil }
+        return unsafeBitCast(symbol, to: ResponsiblePID.self)
+    }()
+
+    static func audioBundle(_ id: String, owner: () -> String?) -> String? {
+        guard id == "com.apple.WebKit.GPU" || id == "com.apple.WebKit.WebContent" else { return id }
+        guard let host = owner(), !host.isEmpty, !host.hasPrefix("com.apple.WebKit.") else { return nil }
+        return host
+    }
+
+    @available(macOS 14.2, *)
+    private static func audioBundle(for process: AudioObjectID) -> String? {
+        guard let id = string(process, kAudioProcessPropertyBundleID) else { return nil }
+        return audioBundle(id) {
+            var pid: pid_t = 0
+            guard property(process, kAudioProcessPropertyPID, &pid, 4), pid > 0,
+                  let host = responsiblePID?(pid), host > 1, host != pid else { return nil }
+            return NSRunningApplication(processIdentifier: host)?.bundleIdentifier
+        }
+    }
+
     @available(macOS 14.2, *)
     private static func processIDs() -> [AudioObjectID] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
@@ -36,7 +62,7 @@ enum AudioTargets {
         for process in processIDs() {
             var output: UInt32 = 0
             guard property(process,kAudioProcessPropertyIsRunningOutput,&output,4), output != 0,
-                  let id = string(process,kAudioProcessPropertyBundleID),
+                  let id = audioBundle(for: process),
                   let app = running.first(where: { belongs(id,to:$0) }) else { continue }
             active.insert(app)
         }
@@ -44,7 +70,7 @@ enum AudioTargets {
     }
     @available(macOS 14.2, *)
     static func processes(_ app: String) -> [AudioObjectID] {
-        processIDs().filter { belongs(string($0, kAudioProcessPropertyBundleID) ?? "", to: app) }.sorted()
+        processIDs().filter { belongs(audioBundle(for: $0) ?? "", to: app) }.sorted()
     }
 }
 

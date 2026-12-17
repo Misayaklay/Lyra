@@ -28,27 +28,9 @@ struct RenderIcon {
             NSColor(srgbRed: CGFloat(hex >> 16)/255, green: CGFloat(hex >> 8 & 255)/255, blue: CGFloat(hex & 255)/255, alpha: 1)
         }
         let tile = NSBezierPath(roundedRect: NSRect(x: 96, y: 96, width: 832, height: 832), xRadius: 192, yRadius: 192)
-        func shadow(_ path: NSBezierPath, _ color: NSColor, _ radius: CGFloat, _ y: CGFloat) {
-            NSGraphicsContext.saveGraphicsState()
-            let s = NSShadow()
-            s.shadowColor = color
-            s.shadowBlurRadius = radius*scale
-            s.shadowOffset = NSSize(width: 0, height: y*scale)
-            s.set()
-            NSColor.black.setFill()
-            path.fill()
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        shadow(tile, NSColor.black.withAlphaComponent(0.32), 23, -12)
-        NSGradient(colors: [rgb(0x263967),rgb(0x111531),rgb(0x1e1246)])!.draw(in: tile, angle: -57)
-        tile.lineWidth = 5
-        NSColor.white.withAlphaComponent(0.17).setStroke()
-        tile.stroke()
-        let note = LyraMark.note()
-        shadow(note,rgb(0x6249ff).withAlphaComponent(0.43), 72, -10)
-        NSGradient(colors: [rgb(0x82faff),rgb(0x599fff),rgb(0x8562ff),rgb(0xe4a1ff)])!.draw(in: note, angle: -55)
-        let star = LyraMark.star()
-        shadow(star,rgb(0x78edff).withAlphaComponent(0.65), 42, 0)
-        NSGradient(colors: [rgb(0xffffff),rgb(0x7ceeff)])!.draw(in: star, angle: -72)
+        rgb(0x103D38).setFill()
+        tile.fill()
+        rgb(0xFFF6E6).setFill()
+        LyraMark.monogram(compact: scale <= 32.0 / 1024).fill()
     }
 }

@@ -33,6 +33,7 @@ final class Overlay: NSView {
     }
     private var progress = 0.0
     private var cachedSize = 0
+    func fontChanged() { cachedSize = 0; needsDisplay = true }
     private var extent = NSSize.zero
     private var textFont: NSFont = .systemFont(ofSize: 28, weight: .semibold)
 
@@ -95,7 +96,7 @@ final class Overlay: NSView {
         let selected = lyricSize
         if cachedSize != selected {
             cachedSize = selected
-            textFont = .systemFont(ofSize: CGFloat(selected), weight: .semibold)
+            textFont = LyricFonts.font(CGFloat(selected))
             extent = (line as NSString).size(withAttributes: [.font: textFont])
         }
         let viewport = bounds.insetBy(dx: 16, dy: 0)

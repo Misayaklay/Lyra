@@ -185,6 +185,22 @@ enum PlayerBridge {
         return run(Bundle.main.executablePath, ["--transport", "artwork"])
     }
 
+    // A numbered shortcut targets an app even if its track changed since opening the menu.
+    // Only Music has a direct transport. Never fall back to a different Now Playing owner.
+    static func sendShortcut(_ command: Transport, app: String,
+                             current: () -> [String: Any]? = { systemItem() },
+                             execute: (String?, [String]) -> Data? = run) -> String? {
+        if app == AppVolumes.music {
+            return execute(Bundle.main.executablePath, ["--transport"] + command.media) == nil
+                ? "请检查音乐自动化权限" : nil
+        }
+        guard let tool = NetEaseMedia.executable else { return "需要 media-control" }
+        guard let item = current(), CardPlayback(item)?.source.bundle == app else {
+            return "请先在该应用中播放"
+        }
+        return execute(tool, command.media) == nil ? "播放控制不可用" : nil
+    }
+
     static func send(_ command: Transport, to player: CardSource, song: Song) -> Bool {
         if player.bundle == "com.apple.Music" {
             if case .system = player, !sessions(for: player.bundle).contains(where: { matches($0, player, song) }) { return false }

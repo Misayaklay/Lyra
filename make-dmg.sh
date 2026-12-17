@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-app="dist/Lyra.app"
+app=dist/Lyra.app
+if [[ "${LYRA_PUBLIC_BUILD:-0}" == 1 ]]; then app=.build/public/Lyra.app; fi
 codesign --verify --strict --all-architectures "$app"
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 archs=$(lipo -archs "$app/Contents/MacOS/Lyra")

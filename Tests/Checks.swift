@@ -31,6 +31,17 @@ private final class TestLogin: LoginService {
             } else { print("No current NetEase session") }
             return
         }
+        if args.contains("--live-safari"), #available(macOS 14.2, *) {
+            _ = NSApplication.shared
+            let safari = "com.apple.Safari"
+            let active = AudioTargets.activeApps(NowPlayingPanel.runningIDs())
+            let targets = AudioTargets.processes(safari)
+            print("Safari active:", active.contains(safari), "audio objects:", targets)
+            precondition(targets.allSatisfy { id in
+                !AudioTargets.processes(AppVolumes.music).contains(id)
+            })
+            return
+        }
         if args.contains("--live-list") {
             _ = NSApplication.shared
             NSApp.setActivationPolicy(.accessory)
@@ -376,6 +387,12 @@ private final class TestLogin: LoginService {
 
     @MainActor static func checkCard() throws {
         AppVolumes.shared.live = false
+        let webKit = "com.apple.WebKit.GPU"
+        precondition(AudioTargets.audioBundle(webKit) { "com.apple.Safari" } == "com.apple.Safari")
+        precondition(AudioTargets.audioBundle(webKit) { "example.other" } == "example.other")
+        precondition(AudioTargets.audioBundle(webKit) { nil } == nil)
+        precondition(AudioTargets.audioBundle(webKit) { webKit } == nil)
+        precondition(AudioTargets.audioBundle("com.apple.Music") { fatalError() } == "com.apple.Music")
         precondition(AudioTargets.belongs("com.microsoft.edgemac.helper", to: "com.microsoft.edgemac"))
         precondition(!AudioTargets.belongs("com.apple.Music", to: "com.microsoft.edgemac"))
         let card = NowPlayingPanel()
@@ -479,7 +496,7 @@ private final class TestLogin: LoginService {
     }
 
     @MainActor static func checkAppearance() throws {
-        let keys = ["fadeIn", "fadeOut", "settingsGesture", "gradientDirection", "textRGB", "textEffect", "gradientEndRGB", "size", "panelWidth", "panelHeight", "center"]
+        let keys = ["lyricDimensionsCollapsed", LyricFonts.key,"fadeIn", "fadeOut", "settingsGesture", "gradientDirection", "textRGB", "textEffect", "gradientEndRGB", "size", "panelWidth", "panelHeight", "center"]
         let original = keys.map { prefs.object(forKey: $0) }
         defer { for (key, value) in zip(keys, original) { prefs.set(value, forKey: key) } }
         for key in keys { prefs.removeObject(forKey: key) }
@@ -487,7 +504,7 @@ private final class TestLogin: LoginService {
         prefs.set(730, forKey: "panelWidth")
         let panel = FloatingPanel()
         let editor = AppearancePanel(overlay: panel, shortcut: "⌃⌥L",
-                                     settings: { NSMenu() }, performAction: { _ in })
+                                     settings: { NSMenu() }, shortcuts: { NSMenu() }, performAction: { _ in })
         defer { editor.dismiss() }
         let screen = NSScreen.main!.visibleFrame
         editor.present(near: NSPoint(x: screen.midX, y: screen.maxY))
@@ -499,6 +516,9 @@ private final class TestLogin: LoginService {
             view.cacheDisplay(in: view.bounds, to: rep)
             try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/" + name + ".png"))
         }
+        let shortcutButton = view.subviews.first { $0.identifier?.rawValue == "shortcuts" } as! NSButton
+        let eye = view.subviews.first { $0.identifier?.rawValue == "visible" } as! NSButton
+        precondition(shortcutButton.title.contains("快捷键") && shortcutButton.image != nil && shortcutButton.frame.maxX < eye.frame.minX)
         try capture("Appearance")
         editor.appearance = NSAppearance(named: .aqua)
         try capture("AppearanceLight")
@@ -509,7 +529,7 @@ private final class TestLogin: LoginService {
         func target(_ x: CGFloat, _ y: CGFloat) -> NSView? {
             view.hitTest(view.convert(NSPoint(x: x, y: y), to: view.superview))
         }
-        for (x, y) in [(36, 471), (178, 404), (8, 262), (34, 220)] {
+        for (x, y) in [(36, 541), (178, 477), (8, 262), (34, 220)] {
             precondition(target(CGFloat(x), CGFloat(y)) === view, "Expected drag area at \(x), \(y)")
         }
         for control in (view.subviews + rows.flatMap { $0.subviews }).compactMap({ $0 as? NSControl }) {
@@ -548,6 +568,21 @@ private final class TestLogin: LoginService {
             let button = buttons.first { $0.identifier?.rawValue == key }!
             _ = button.sendAction(button.action, to: button.target)
         }
+        let full = editor.frame
+        let before = fields.map { $0.stringValue }
+        let anchor = editor.convertToScreen(shortcutButton.frame)
+        click("dimensions")
+        precondition(editor.isVisible && rows.count == 5 && rows.allSatisfy(\.isHidden))
+        precondition(editor.frame.height == full.height - 190 && editor.frame.maxY == full.maxY)
+        precondition(editor.convertToScreen(shortcutButton.frame) == anchor)
+        precondition(prefs.bool(forKey:"lyricDimensionsCollapsed"))
+        try capture("AppearanceCollapsed")
+        let reopened = AppearancePanel(overlay: panel, shortcut: "⌃⌥L", settings: {NSMenu()}, shortcuts: {NSMenu()}, performAction: {_ in})
+        precondition(reopened.frame.height == editor.frame.height)
+        click("dimensions")
+        precondition(editor.frame == full && rows.allSatisfy { !$0.isHidden })
+        precondition(fields.map { $0.stringValue } == before && !prefs.bool(forKey:"lyricDimensionsCollapsed"))
+        print("OK: fold and reopen five rows, preserve top edge, state and values")
         for (name, rgb) in LyricStyle.presets {
             let button = buttons.first { $0.toolTip == name }!
             button.performClick(nil)
@@ -600,7 +635,7 @@ private final class TestLogin: LoginService {
         precondition(LyricStyle.load().endRGB == 0xFFA8D3 && LyricStyle.load().rgb == 0x80CDFF)
         edit(0, "30", nil)
         edit(1, "730", nil)
-        let directions = view.subviews.compactMap { $0 as? NSPopUpButton }.first!
+        let directions = view.subviews.compactMap { $0 as? NSPopUpButton }.first { $0.identifier?.rawValue != "lyricFont" }!
         precondition(!directions.isHidden)
         for choice in GradientDirection.allCases {
             directions.selectItem(at: choice.rawValue)
@@ -650,7 +685,32 @@ private final class TestLogin: LoginService {
         lyrics.transition(to: "瞬间", progress: 0, now: 4)
         precondition(lyrics.line == "瞬间" && !lyrics.fading && lyrics.opacity == 1)
         print("OK: custom fade times, zero duration, eight directions and alternate right-click")
-        click("resetStyle")
+        precondition(!buttons.contains { $0.identifier?.rawValue == "resetStyle" })
+        let popup = buttons.first { $0.identifier?.rawValue == "lyricFont" } as! NSPopUpButton
+        let face = popup.itemArray.firstIndex { ($0.representedObject as? String ?? "") != "" }!
+        popup.selectItem(at: face)
+        _ = popup.sendAction(popup.action,to:popup.target)
+        precondition(panel.lyrics.textLayout().font.fontName == LyricFonts.selected)
+        click("visible")
+        precondition(editor.isVisible)
+        editor.resetStyle()
+        precondition(LyricFonts.selected.isEmpty && editor.isVisible)
+        let fontFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: fontFolder) }
+        try FileManager.default.createDirectory(at: fontFolder,withIntermediateDirectories: true)
+        let source = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental")
+        for ext in ["ttf","otf","ttc"] {
+            let candidates = (try? FileManager.default.contentsOfDirectory(at: source,includingPropertiesForKeys:nil)) ?? []
+            guard let file = candidates.first(where: { $0.pathExtension.lowercased() == ext }) else { continue }
+            let id = try LyricFonts.add(file,folder:fontFolder)
+            let same = try LyricFonts.add(file,folder:fontFolder)
+            precondition(id == same && NSFont(name:id,size:22) != nil)
+            print("OK: font import and deduplication",ext)
+        }
+        let invalid = fontFolder.appendingPathComponent("invalid.ttf")
+        try Data("not a font".utf8).write(to: invalid)
+        precondition((try? LyricFonts.add(invalid,folder:fontFolder)) == nil)
+        print("OK: font selection, fixed panel and secondary reset")
         precondition(panel.lyrics.style == LyricStyle() && LyricStyle.load() == LyricStyle())
         print("OK: presets, continuous system color picker, effects, saving, reset")
     }
@@ -673,7 +733,7 @@ private final class TestLogin: LoginService {
         var count = 0
         func send(_ code: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
             r.consume(data:code,flags:flags) { app,key in
-                mixer.adjust(app,key) { value in
+                mixer.adjust(app,VolumeCommand(rawValue: key.rawValue)!) { value in
                     count += 1
                     precondition(value == mixer.level(app))
                 }
@@ -686,6 +746,30 @@ private final class TestLogin: LoginService {
         }
         precondition(!digit(1,true,[]) && !digit(3) && !digit(2,true,[.control,.shift]))
         precondition(digit(1))
+        for (code, expected) in [(16, Transport.toggle), (17, .next), (18, .previous), (19, .next), (20, .previous)] {
+            var fired = 0
+            func receive(_ app: String, _ key: PlayerKey) {
+                precondition(app == music && key.transport == expected)
+                fired += 1
+            }
+            let down = (code << 16) | 0x0a00
+            precondition(r.consume(data:down, flags:[.control,.function], fire:receive))
+            precondition(r.consume(data:down | 1, flags:.control, fire:receive))
+            precondition(r.consume(data:down + 256, flags:[], fire:receive))
+            precondition(fired == 1)
+        }
+        var calls = [[String]]()
+        func record(_ path: String?, _ args: [String]) -> Data? { calls.append(args); return Data() }
+        precondition(PlayerBridge.sendShortcut(.toggle, app: music, current: { fatalError() }, execute: record) == nil)
+        precondition(PlayerBridge.sendShortcut(.next, app: edge, current: { ["bundleIdentifier":music] }, execute: record) != nil)
+        precondition(calls == [["--transport","toggle-play-pause"]])
+        if NetEaseMedia.executable != nil {
+            precondition(PlayerBridge.sendShortcut(.previous, app: edge, current: {
+                ["bundleIdentifier":"helper", "parentApplicationBundleIdentifier":edge]
+            }, execute: record) == nil)
+            precondition(calls.last == ["previous-track"])
+        }
+        print("OK: playback keys, skip aliases, repeat suppression, target isolation")
         precondition(send(0x0a00,[.control,.function,.capsLock]))
         precondition(send(0x0a01,.control) && mixer.level(music) == 50)
         precondition(send(0x0a01,[]) && send(0x0b00,[]) && count == 2)
@@ -749,40 +833,52 @@ private final class TestLogin: LoginService {
         precondition(triggered)
         print("OK: system-defined volume event round trip without posting a real key")
         let volumeKeys = VolumeKeys(defaults:defaults,live:false)
-        precondition(volumeKeys.menu(active:[]) {}.items.count == 1)
-        let menu = volumeKeys.menu(active:[AppVolumes.music]) {}
+        precondition(volumeKeys.menu(active:[]).items.count == 1)
+        let menu = volumeKeys.menu(active:[AppVolumes.music])
         let music = menu.item(withTitle:"Apple Music")!.submenu!
-        precondition(music.item(withTitle:"选择编号")!.submenu!.items.count == 10 && music.item(withTitle:"绑定 ⌃1 + 音量键") != nil)
+        precondition((music.item(withTitle:"选择编号")!.view as! NSSegmentedControl).segmentCount == 10 && music.item(withTitle:"绑定 ⌃1 + 媒体键") != nil)
+        for label in ["播放或暂停", "上一首", "下一首"] {
+            precondition(music.items.contains { $0.title.hasPrefix(label) && $0.isEnabled })
+        }
         precondition(menu.item(withTitle:"Microsoft Edge") == nil && menu.item(withTitle:"网易云音乐") == nil)
         func select(_ item: NSMenuItem) {
             precondition(item.isEnabled && NSApp.sendAction(item.action!,to:item.target,from:item))
         }
-        select(music.item(withTitle:"绑定 ⌃1 + 音量键")!)
+        select(music.item(withTitle:"绑定 ⌃1 + 媒体键")!)
         let restored = VolumeKeys(defaults:defaults,live:false)
-        let next = restored.menu(active:[NetEaseMedia.bundleID]) {}
+        let next = restored.menu(active:[NetEaseMedia.bundleID])
         let offline = next.items.first { $0.title.contains("Apple Music") }!.submenu!
         let newApp = next.item(withTitle:"网易云音乐")!.submenu!
-        precondition(newApp.item(withTitle:"绑定 ⌃2 + 音量键") != nil)
-        precondition(!newApp.item(withTitle:"选择编号")!.submenu!.items[0].isEnabled)
-        select(offline.item(withTitle:"更改编号")!.submenu!.items[9])
-        let changed = restored.menu(active:[]) {}
+        precondition(newApp.item(withTitle:"绑定 ⌃2 + 媒体键") != nil)
+        precondition(!(newApp.item(withTitle:"选择编号")!.view as! NSSegmentedControl).isEnabled(forSegment:0))
+        let numbers = offline.item(withTitle:"更改编号")!.view as! NSSegmentedControl
+        numbers.selectedSegment = 9
+        precondition(numbers.sendAction(numbers.action,to:numbers.target))
+        precondition(offline.items.allSatisfy { $0.submenu == nil })
+        let changed = restored.menu(active:[])
         let saved = changed.items.first { $0.title.contains("⌃0") }!.submenu!
         select(saved.item(withTitle:"解除编号绑定")!)
-        precondition(VolumeKeys(defaults:defaults,live:false).menu(active:[]) {}.items.count == 1)
+        precondition(VolumeKeys(defaults:defaults,live:false).menu(active:[]).items.count == 1)
         print("OK: empty menu, first bind, app quit, reload, reserved numbers, change and unbind")
-        let action = music.items.first { $0.title.contains("调低音量") }!
-        let timer = Timer(timeInterval:0.1,repeats:false) { _ in
-            let editor = NSApp.modalWindow as! ShortcutEditor
-            precondition(editor.title == "Apple Music · 调低音量")
-            editor.record(KeyCombo(code:UInt32(kVK_ANSI_Q),flags:UInt32(cmdKey | optionKey | controlKey | shiftKey),name:"Q"))
-            editor.contentView!.subviews.compactMap { $0 as? NSButton }.first { $0.title == "保存" }!.performClick(nil)
-            if NSApp.modalWindow === editor { editor.close() }
+        for (key, code, name) in [(PlayerKey.down, kVK_ANSI_Q, "Q"), (.toggle, kVK_ANSI_T, "T"),
+                                  (.previous, kVK_LeftArrow, "←"), (.next, kVK_RightArrow, "→")] {
+            let action = music.items.first { $0.title.hasPrefix(key.label) }!
+            let combo = KeyCombo(code:UInt32(code),flags:UInt32(cmdKey | optionKey | controlKey | shiftKey),name:name)
+            let timer = Timer(timeInterval:0.1,repeats:false) { _ in
+                let editor = NSApp.modalWindow as! ShortcutEditor
+                precondition(editor.title == "Apple Music · " + key.label)
+                editor.record(combo)
+                editor.contentView!.subviews.compactMap { $0 as? NSButton }.first { $0.title == "保存" }!.performClick(nil)
+                if NSApp.modalWindow === editor { editor.close() }
+            }
+            RunLoop.main.add(timer,forMode:.modalPanel)
+            select(action)
+            precondition(defaults.stringArray(forKey:"volumeKeyboardApps") == [AppVolumes.music])
+            let savedKeys = volumeKeys.menu(active:[]).items.first { $0.title.contains("Apple Music") }!.submenu!
+            precondition(savedKeys.items.contains { $0.title.hasPrefix(key.label) && $0.title.contains(combo.label) })
+            precondition(defaults.data(forKey: "volumeKey.\(key.rawValue).\(AppVolumes.music)") != nil)
         }
-        RunLoop.main.add(timer,forMode:.modalPanel)
-        precondition(NSApp.sendAction(action.action!,to:action.target,from:action))
-        precondition(defaults.stringArray(forKey:"volumeKeyboardApps") == [AppVolumes.music])
-        precondition(volumeKeys.menu(active:[]) {}.items.first { $0.title.contains("Apple Music") }!.submenu!.items.contains { $0.title.contains("Q") })
-        print("OK: editable application menus and ordinary volume shortcut")
+        print("OK: independent per-app playback and volume shortcut editors and preferences")
         let flags: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
         let chosen = KeyCombo(code: UInt32(kVK_ANSI_J), flags: UInt32(controlKey | optionKey | shiftKey | cmdKey), name: "J")
         func press(_ window: NSWindow, _ code: Int, _ chars: String, _ modifiers: NSEvent.ModifierFlags = []) {

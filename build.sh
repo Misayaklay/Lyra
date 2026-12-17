@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-app="dist/Lyra.app"
+app=dist/Lyra.app
+if [[ "${LYRA_PUBLIC_BUILD:-0}" == 1 ]]; then app=.build/public/Lyra.app; fi
 mkdir -p .build "$app/Contents/MacOS" "$app/Contents/Resources"
 archs=("$(uname -m)")
 if [[ "${1:-}" == "--universal" ]]; then archs=(arm64 x86_64); fi
@@ -19,6 +20,5 @@ else
 fi
 cp Info.plist "$app/Contents/"
 cp Lyra.icns LICENSE "$app/Contents/Resources/"
-codesign --force --sign - "$app"
-codesign --verify --strict --all-architectures "$app"
+./sign-build.sh
 echo "$PWD/$app"
