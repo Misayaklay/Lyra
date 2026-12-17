@@ -6,17 +6,22 @@ Lyra 在 Mac 桌面上只显示正在唱的一句歌词。把它拖到屏幕任�
 
 Floating lyrics for macOS · Apple Music & NetEase Cloud Music · Menu bar playback controls · Per-app volume shortcuts
 
-**v1.21.5 安装包下载次数**　[![DMG 下载次数](https://img.shields.io/github/downloads/Misayaklay/Lyra/v1.21.5/Lyra-1.21.5-macOS-universal.dmg?displayAssetName=false&label=DMG)](https://github.com/Misayaklay/Lyra/releases/tag/v1.21.5) [![ZIP 下载次数](https://img.shields.io/github/downloads/Misayaklay/Lyra/v1.21.5/Lyra-1.21.5-macOS-universal.zip?displayAssetName=false&label=ZIP)](https://github.com/Misayaklay/Lyra/releases/tag/v1.21.5)
+**v1.21.7 安装包下载次数**　[![DMG 下载次数](https://img.shields.io/github/downloads/Misayaklay/Lyra/v1.21.7/Lyra-1.21.7-macOS-universal.dmg?displayAssetName=false&label=DMG)](https://github.com/Misayaklay/Lyra/releases/tag/v1.21.7) [![ZIP 下载次数](https://img.shields.io/github/downloads/Misayaklay/Lyra/v1.21.7/Lyra-1.21.7-macOS-universal.zip?displayAssetName=false&label=ZIP)](https://github.com/Misayaklay/Lyra/releases/tag/v1.21.7)
 
-**[下载 DMG](https://github.com/Misayaklay/Lyra/releases/download/v1.21.5/Lyra-1.21.5-macOS-universal.dmg) · [下载最新版](https://github.com/Misayaklay/Lyra/releases/latest) · [使用指南](docs/GUIDE.md) · [构建与测试](CONTRIBUTING.md) · [问题反馈](https://github.com/Misayaklay/Lyra/issues)**
+**[下载 DMG](https://github.com/Misayaklay/Lyra/releases/download/v1.21.7/Lyra-1.21.7-macOS-universal.dmg) · [下载最新版](https://github.com/Misayaklay/Lyra/releases/latest) · [使用指南](docs/GUIDE.md) · [构建与测试](CONTRIBUTING.md) · [问题反馈](https://github.com/Misayaklay/Lyra/issues)**
 
-**macOS 14+ · Apple 芯片与 Intel 通用版 · MIT 开源**　[查看 1.21.5 更新记录](CHANGELOG.md)
+**macOS 14+ · Apple 芯片与 Intel 通用版 · MIT 开源**　[查看 1.21.7 更新记录](CHANGELOG.md)
 
 <img src="Preview.png" width="800" alt="Mac 悬浮歌词预览，周杰伦《晴天》里的「故事的小黄花」">
 
 歌词示例选自周杰伦《晴天》 · 故事的小黄花
 
-## 1.21.5 新功能
+## 1.21.7 更新
+
+- 锁定歌词位置后，左键拖动不会移动歌词。仍可用已设置的右键组合打开设置，默认是 ⌘ + 右键。锁定时歌词框会接收鼠标点击。
+- 修复渐变方向菜单和按钮图案不一致的问题。八个方向统一使用系统箭头，箭头从起点色指向终点色。已有配色和方向保持不变。
+
+## 菜单栏与外观
 
 <img src="Design/MacStudy/Day.png" width="84" alt="月白"><img src="Design/MacStudy/Night.png" width="84" alt="午夜">
 
@@ -43,7 +48,7 @@ Floating lyrics for macOS · Apple Music & NetEase Cloud Music · Menu bar playb
 - **位置固定**。拖动歌词即可定位。短句居中，长句按所选字号横向滚动，换句不会改变窗口宽度。
 - **跟随进度**。切句先淡出再淡入，间奏保留上一句。切换播放器时，Lyra 跟随新开始播放或换歌的一方。
 - **按壁纸配色**。可选阴影、柔光、描边、双色渐变或跟唱。跟唱按整句进度点亮文字。渐变支持八个方向。
-- **保留控制权**。可自定歌词、设置及分应用音量快捷键，锁定位置并穿透鼠标，按曲目校准时间，或导入本地 LRC。
+- **保留控制权**。可自定歌词、设置及分应用音量快捷键，锁定歌词位置后仍可用右键组合打开设置，按曲目校准时间，或导入本地 LRC。
 
 ## 安装
 
@@ -57,7 +62,7 @@ Floating lyrics for macOS · Apple Music & NetEase Cloud Music · Menu bar playb
 
 **从旧版升级**　1.16.8 起，官方 Mac 发布包统一使用固定自签名证书。首次从临时签名版升级时，macOS 可能要求重新授权。如果组合媒体键失效，请在「系统设置 → 隐私与安全性 → 辅助功能」移除旧 Lyra，再添加「应用程序」里的 Lyra。已有快捷键绑定会保留。后续使用相同签名更新，通常无需重复操作。[签名与授权说明](docs/GUIDE.md#签名与升级)
 
-**下载校验**　此版本未经 Apple 公证。macOS 可能拦截从网络下载的应用。下载同名的 `.dmg.sha256` 文件后，在下载目录执行 `shasum -a 256 -c Lyra-1.21.5-macOS-universal.dmg.sha256` 核对映像。ZIP 请用 `SHA256SUMS.txt` 校验。如果系统阻止打开，建议检查源码并[在本机编译](CONTRIBUTING.md)。校验和只用于检查文件是否一致。
+**下载校验**　此版本未经 Apple 公证。macOS 可能拦截从网络下载的应用。下载同名的 `.dmg.sha256` 文件后，在下载目录执行 `shasum -a 256 -c Lyra-1.21.7-macOS-universal.dmg.sha256` 核对映像。ZIP 请用 `SHA256SUMS.txt` 校验。如果系统阻止打开，建议检查源码并[在本机编译](CONTRIBUTING.md)。校验和只用于检查文件是否一致。
 
 **仅使用 Apple Music 歌词无需额外安装依赖。** 如需网易云音乐或系统「正在播放」卡片（浏览器视频、播客等），请通过 [Homebrew](https://brew.sh/) 安装 [media-control](https://github.com/ungive/media-control)，然后重启 Lyra 并播放一首歌。
 

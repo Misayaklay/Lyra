@@ -220,8 +220,13 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         direction.frame = NSRect(x: 184, y: 70, width: 58, height: 31)
         direction.setAccessibilityLabel("渐变方向")
         for choice in GradientDirection.allCases {
-            direction.addItem(withTitle: choice.arrow)
-            direction.lastItem?.toolTip = choice.name
+            // AppKit interprets standalone arrow text as menu key glyphs.
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: choice.symbol, accessibilityDescription: choice.name)
+            if item.image == nil { item.title = choice.name }
+            item.setAccessibilityLabel(choice.name)
+            item.toolTip = choice.name
+            direction.menu?.addItem(item)
         }
         direction.target = self
         direction.action = #selector(changeDirection)

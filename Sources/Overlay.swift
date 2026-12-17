@@ -44,6 +44,7 @@ final class Overlay: NSView {
     var showingWidth = false { didSet { needsDisplay = true } }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
+        guard !prefs.bool(forKey: "locked") else { return }
         window?.performDrag(with: event)
     }
     override func rightMouseDown(with event: NSEvent) {
@@ -116,7 +117,7 @@ final class Overlay: NSView {
     }
 
     func updateMouseHandling() {
-        window?.ignoresMouseEvents = line.isEmpty || prefs.bool(forKey: "locked")
+        window?.ignoresMouseEvents = line.isEmpty
     }
 
     // Only the horizontal origin changes. Keep the selected font and window fixed.

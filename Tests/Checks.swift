@@ -64,6 +64,46 @@ private final class TestLogin: LoginService {
             } else { print("No current NetEase session") }
             return
         }
+        if args.contains("--lock") {
+            _ = NSApplication.shared
+            final class DragProbe: NSWindow {
+                var drags = 0
+                override func performDrag(with event: NSEvent) { drags += 1 }
+            }
+            let previous = prefs.object(forKey: "locked")
+            let gesture = prefs.object(forKey: "settingsGesture")
+            defer {
+                prefs.set(previous, forKey: "locked")
+                prefs.set(gesture, forKey: "settingsGesture")
+            }
+            let window = DragProbe(contentRect: NSRect(x: 0, y: 0, width: 400, height: 60),
+                                   styleMask: .borderless, backing: .buffered, defer: false)
+            let view = Overlay()
+            window.contentView = view
+            var opened = 0
+            view.options = { opened += 1 }
+            func click(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            prefs.set(SettingsGesture.optionShift.rawValue, forKey: "settingsGesture")
+            view.display("故事的小黄花")
+            prefs.set(true, forKey: "locked")
+            view.mouseDown(with: click(.leftMouseDown))
+            view.rightMouseDown(with: click(.rightMouseDown))
+            precondition(opened == 0 && window.drags == 0)
+            view.display("换行")
+            precondition(!window.ignoresMouseEvents)
+            view.rightMouseDown(with: click(.rightMouseDown, [.option, .shift]))
+            precondition(opened == 1)
+            prefs.set(false, forKey: "locked")
+            view.mouseDown(with: click(.leftMouseDown))
+            precondition(window.drags == 1)
+            view.display("")
+            precondition(window.ignoresMouseEvents)
+            print("OK: drag lock, custom right click, line change, unlock and empty overlay")
+            return
+        }
         if args.contains("--live-safari"), #available(macOS 14.2, *) {
             _ = NSApplication.shared
             let safari = "com.apple.Safari"
@@ -804,11 +844,16 @@ private final class TestLogin: LoginService {
         edit(0, "30", nil)
         edit(1, "730", nil)
         let directions = view.subviews.compactMap { $0 as? NSPopUpButton }.first { $0.identifier?.rawValue != "lyricFont" }!
-        precondition(!directions.isHidden)
+        precondition(!directions.isHidden && directions.numberOfItems == 8)
+        var arrowImages = Set<Data>()
         for choice in GradientDirection.allCases {
             directions.selectItem(at: choice.rawValue)
             _ = directions.sendAction(directions.action, to: directions.target)
             precondition(LyricStyle.load().direction == choice)
+            let icon = directions.selectedItem!.image!
+            precondition(directions.selectedItem?.toolTip == choice.name)
+            precondition(arrowImages.insert(icon.tiffRepresentation!).inserted)
+            precondition(directions.image?.tiffRepresentation == icon.tiffRepresentation)
             if choice == .down { try capture("Down") }
             if choice == .downRight { try capture("Gradient") }
         }

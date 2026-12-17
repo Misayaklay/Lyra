@@ -410,7 +410,7 @@ final class App: NSObject, NSApplicationDelegate {
             item("打开自动化权限设置…", "permission")
         }
         let settings = menu
-        item("锁定并穿透鼠标", "locked", checked: prefs.bool(forKey: "locked"), into: settings)
+        item("锁定歌词位置", "locked", checked: prefs.bool(forKey: "locked"), into: settings)
         item("移回屏幕底部", "center", into: settings)
         item("允许网页脚本后备控制", "controlBrowserTabs", checked: prefs.bool(forKey: "controlBrowserTabs"), into: settings)
         item("允许弹出 Edge 媒体面板", "allowEdgeMediaPanel", checked: prefs.bool(forKey:"allowEdgeMediaPanel"), into: settings)
@@ -509,7 +509,6 @@ final class App: NSObject, NSApplicationDelegate {
             show()
         case "locked":
             prefs.set(!prefs.bool(forKey: key), forKey: key)
-            panel.lyrics.updateMouseHandling()
         case "early": offset += 2
         case "late": offset -= 2
         case "reset": offset = 0

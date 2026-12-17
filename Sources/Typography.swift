@@ -6,7 +6,10 @@ enum LyricEffect: String, CaseIterable {
 
 enum GradientDirection: Int, CaseIterable {
     case right, downRight, down, downLeft, left, upLeft, up, upRight
-    var arrow: String { ["→","↘","↓","↙","←","↖","↑","↗"][rawValue] }
+    var symbol: String {
+        ["arrow.right", "arrow.down.right", "arrow.down", "arrow.down.left",
+         "arrow.left", "arrow.up.left", "arrow.up", "arrow.up.right"][rawValue]
+    }
     var name: String { ["向右","右下","向下","左下","向左","左上","向上","右上"][rawValue] }
 
     // Work in a unit square so diagonal gradients cover both axes even on long lines.
