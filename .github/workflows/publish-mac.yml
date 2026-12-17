@@ -24,7 +24,7 @@ jobs:
           7ef41f59514df781ef52a2cd05e449e270ae5c04f612703d40a7079ba4e259fb  SHA256SUMS.txt
           EOF
           while read -r hash file; do
-            gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/$file?ref=$GITHUB_SHA" > "$file"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/$file" > "$file"
           done < checks
           sha256sum -c checks
           cat > notes.md <<'EOF'
