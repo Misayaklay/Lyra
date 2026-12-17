@@ -1,0 +1,50 @@
+name: Publish verified macOS 1.16.8
+on:
+  push:
+    branches: [release-assets-v1.16.8]
+permissions: {}
+jobs:
+  publish:
+    if: github.repository == 'Misayaklay/Lyra'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Verify signed artifacts and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: Misayaklay/Lyra
+        run: |
+          set -euo pipefail
+          cat > checks <<'EOF'
+          94da954507f2db6e033357322e9b4dad9c7c3c0d32dd015018da8de9fd353d7c  Lyra-1.16.8-macOS-universal.dmg
+          e7aa74dcaaa3fa1bf644d90f051d48661f1423c60471e867fcef3d19baadf3bc  Lyra-1.16.8-macOS-universal.dmg.sha256
+          09432452966e7399e2c867d1c028c476815dd6080de6df74e6e2d7adff4cccf4  Lyra-1.16.8-macOS-universal.zip
+          7ef41f59514df781ef52a2cd05e449e270ae5c04f612703d40a7079ba4e259fb  SHA256SUMS.txt
+          EOF
+          while read -r hash file; do
+            gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/$file?ref=$GITHUB_SHA" > "$file"
+          done < checks
+          sha256sum -c checks
+          cat > notes.md <<'EOF'
+          **[下载 DMG 通用版](https://github.com/Misayaklay/Lyra/releases/download/v1.16.8/Lyra-1.16.8-macOS-universal.dmg)** · [DMG 校验](https://github.com/Misayaklay/Lyra/releases/download/v1.16.8/Lyra-1.16.8-macOS-universal.dmg.sha256)  
+          [备用 ZIP](https://github.com/Misayaklay/Lyra/releases/download/v1.16.8/Lyra-1.16.8-macOS-universal.zip) · [ZIP 校验](https://github.com/Misayaklay/Lyra/releases/download/v1.16.8/SHA256SUMS.txt)
+          
+          适用于 macOS 14 及以上，支持 Apple 芯片和 Intel。请先退出旧版，打开 DMG，把 Lyra 拖到「应用程序」并替换旧版。
+          
+          ### 升级前请留意
+          从 1.16.8 起，Mac 发布包使用固定自签名证书，未经 Apple 公证。首次从临时签名版升级时，macOS 可能要求重新授权。若组合媒体键失效，请在「隐私与安全性 → 辅助功能」移除旧 Lyra，重新添加「应用程序」中的 Lyra 并开启。无需安装证书或更改系统信任。
+          
+          ### 自 1.16.2 以来的更新
+          - Safari 网页音频按实际所属应用匹配，避免影响其他 WebKit 应用。
+          - 在设置顶部点「快捷键」，选择应用即可绑定编号。按住 Control 和数字，再按播放、切歌或音量键。Apple Music 支持直接控制，其他应用暂停和切歌需为系统当前播放目标。
+          - 可选系统字体，或批量导入 TTF、OTF、TTC、OTC 等字体。字号、框宽、框高和淡入淡出可以一起折叠。
+          - 修改选项时面板保持打开，点击外部窗口收起。更新了应用和菜单栏的 L 形琴弦图标。
+          
+          在 Apple 芯片 Mac 上完成界面、快捷键模拟和同签名升级授权测试。两个安装包均已校验，Intel 尚未实机测试。
+          
+          [使用指南](https://github.com/Misayaklay/Lyra/blob/v1.16.8/docs/GUIDE.md) · [更新记录](https://github.com/Misayaklay/Lyra/blob/v1.16.8/CHANGELOG.md) · [源码构建](https://github.com/Misayaklay/Lyra/blob/v1.16.8/CONTRIBUTING.md)
+          EOF
+          gh release create v1.16.8 --target b97ad5df4c20c70ce79b7606103682c85fb56d90 --title 'Mac 悬浮歌词 Lyra 1.16.8 · 自定义字体、分应用播放快捷键与固定签名' --notes-file notes.md --latest Lyra-1.16.8-macOS-universal.dmg Lyra-1.16.8-macOS-universal.zip Lyra-1.16.8-macOS-universal.dmg.sha256 SHA256SUMS.txt
+          gh api repos/$GH_REPO/releases/tags/v1.16.8 --jq '.assets[] | [.name,.digest] | @tsv'
