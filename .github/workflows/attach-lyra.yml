@@ -1,4 +1,4 @@
-name: Attach verified Lyra 1.16.2 packages
+name: Switch Lyra 1.16.2 to verified asset links
 on:
   push:
     branches: [release-assets-v1.16.2]
@@ -12,20 +12,25 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Fetch and verify fixed release files
-        run: |
-          set -euo pipefail
-          cat > checks <<'EOF'
-          14fe1a0b3e81b01ebfa13edc827ac2903ebf75262c4ccc93149d6229b9ce68d7  Lyra-1.16.2-macOS-universal.dmg
-          40262bde98ce0521a89d0356fd2ddeee15db19b3891528881e8b7abb7b17cd64  Lyra-1.16.2-macOS-universal.dmg.sha256
-          3fcdb9fe43687591a49d1fe9efbb85fd35130167320bfa78b1eb7ad86da3b5b5  Lyra-1.16.2-macOS-universal.zip
-          8f148de6926f5239a28934f81df6ef5fcac8311f63be6235269a9690bb9765ec  SHA256SUMS.txt
-          EOF
-          while read -r hash file; do
-            curl -fsSL --retry 3 "https://raw.githubusercontent.com/Misayaklay/Lyra/5100f177977f315d42e39349f3a5b0146b1ad5df/$file" -o "$file"
-          done < checks
-          sha256sum -c checks
-      - name: Attach without replacing existing files
+      - name: Update only the four old links and report counts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v1.16.2 Lyra-1.16.2-macOS-universal.{dmg,dmg.sha256,zip} SHA256SUMS.txt --repo Misayaklay/Lyra
+        run: |
+          set -euo pipefail
+          gh api repos/Misayaklay/Lyra/releases/tags/v1.16.2 > release.json
+          python3 - <<'PY'
+          import json, os
+          release = json.load(open('release.json'))
+          body = release['body']
+          old = 'https://raw.githubusercontent.com/Misayaklay/Lyra/5100f177977f315d42e39349f3a5b0146b1ad5df/'
+          assert len(release['assets']) == 4
+          for a in release['assets']:
+              name = a['name']
+              assert a['state'] == 'uploaded' and old + name in body
+              body = body.replace(old + name, a['browser_download_url'])
+              print(name, a['download_count'], a['digest'])
+          with open('notes.md','w') as f:
+              f.write(body)
+          PY
+          gh release edit v1.16.2 --repo Misayaklay/Lyra --notes-file notes.md
+          gh api repos/Misayaklay/Lyra/releases/tags/v1.16.2 --jq '.body' | grep '/releases/download/v1.16.2/'
