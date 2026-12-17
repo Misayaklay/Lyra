@@ -6,7 +6,9 @@ Lyra 在 Mac 桌面上只显示正在唱的一句歌词。把它拖到屏幕任�
 
 Floating lyrics for macOS · Apple Music & NetEase Cloud Music · Menu bar playback controls · Per-app volume shortcuts
 
-**[下载 DMG](https://raw.githubusercontent.com/Misayaklay/Lyra/downloads/Lyra-1.16.2-macOS-universal.dmg) · [下载最新版](https://github.com/Misayaklay/Lyra/releases/latest) · [使用指南](docs/GUIDE.md) · [构建与测试](CONTRIBUTING.md) · [问题反馈](https://github.com/Misayaklay/Lyra/issues)**
+**v1.16.2 安装包下载次数**　[![DMG 下载次数](https://img.shields.io/github/downloads/Misayaklay/Lyra/v1.16.2/Lyra-1.16.2-macOS-universal.dmg?displayAssetName=false&label=DMG)](https://github.com/Misayaklay/Lyra/releases/tag/v1.16.2) [![ZIP 下载次数](https://img.shields.io/github/downloads/Misayaklay/Lyra/v1.16.2/Lyra-1.16.2-macOS-universal.zip?displayAssetName=false&label=ZIP)](https://github.com/Misayaklay/Lyra/releases/tag/v1.16.2)
+
+**[下载 DMG](https://github.com/Misayaklay/Lyra/releases/download/v1.16.2/Lyra-1.16.2-macOS-universal.dmg) · [下载最新版](https://github.com/Misayaklay/Lyra/releases/latest) · [使用指南](docs/GUIDE.md) · [构建与测试](CONTRIBUTING.md) · [问题反馈](https://github.com/Misayaklay/Lyra/issues)**
 
 **macOS 14+ · Apple 芯片与 Intel 通用版 · MIT 开源**　[查看 1.16.2 更新记录](CHANGELOG.md)
 
@@ -41,7 +43,7 @@ Floating lyrics for macOS · Apple Music & NetEase Cloud Music · Menu bar playb
 
 > 从浮词升级时，请先退出浮词，再安装 Lyra。两者共用设置和歌词缓存，请勿同时运行。更名后，macOS 可能要求重新授权。请在登录项中确认自启动状态。
 
-1. 打开 [Releases](https://github.com/Misayaklay/Lyra/releases/latest)，点击发布说明中的 **DMG** 下载链接。另提供 ZIP 备用包。GitHub 自动生成的 Source code 压缩包只含源码。
+1. 打开 [Releases](https://github.com/Misayaklay/Lyra/releases/latest)，在发布说明或 **Assets** 中选择以 `.dmg` 结尾的安装包，也可下载 Lyra 的 `.zip` 备用包。GitHub 自动生成的 Source code 压缩包只含源码。
 2. 双击 DMG，将「Lyra.app」拖到映像内的「Applications（应用程序）」快捷方式。复制完成后弹出映像，从访达的「应用程序」打开 Lyra。若使用 ZIP，先解压再将应用拖入同一目录。升级前请从设置面板的齿轮菜单退出旧版，避免在个人目录 `~/Applications` 和系统目录 `/Applications` 各留一份。
 3. 左键点菜单栏音符打开播放卡片，右键打开歌词设置。首次连接系统「音乐」时允许自动化访问，然后播放歌曲。前奏或没有匹配歌词时桌面会保持空白。
 
