@@ -1,1 +1,1 @@
-ede7548ba2d917c053ad94bb4d0f975e4a372311a18aab6ed2d90c3f69cfdeb5  Lyra-1.15.0-macOS-universal.zip
+3fcdb9fe43687591a49d1fe9efbb85fd35130167320bfa78b1eb7ad86da3b5b5  Lyra-1.16.2-macOS-universal.zip
