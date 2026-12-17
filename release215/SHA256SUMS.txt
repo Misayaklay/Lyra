@@ -1,0 +1,1 @@
+3cddc3b87755621d2bbd429f7e21b124e639853801c2e0a8ddc9a57cb35191d1  Lyra-1.21.5-macOS-universal.zip

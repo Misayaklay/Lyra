@@ -1,0 +1,30 @@
+name: Publish verified Lyra 1.21.5 for macOS
+on:
+  push:
+    branches: [release-assets-v1.21.5]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify packages and publish native release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release215
+          name=Lyra-1.21.5-macOS-universal
+          cat dmg.a? > "$name.dmg"
+          cat zip.a? > "$name.zip"
+          sha256sum -c "$name.dmg.sha256"
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$name.zip"
+          files=("$name.dmg" "$name.zip" "$name.dmg.sha256" SHA256SUMS.txt)
+          gh release create v1.21.5 "${files[@]}" --draft --target 01f2685cb6a847aca15f0c5c670dd6c52b773886 --title 'Lyra 1.21.5 · Mac 悬浮歌词、月白与午夜图标、耳机控制' --notes-file notes.md
+          gh release download v1.21.5 --dir verify
+          for file in "${files[@]}"; do cmp "$file" "verify/$file"; done
+          gh release edit v1.21.5 --draft=false --latest
