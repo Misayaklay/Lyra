@@ -30,8 +30,10 @@ private final class StylePreview: NSView {
         let font = LyricFonts.font(22)
         let sample = "Lyra · 故事的小黄花"
         let size = (sample as NSString).size(withAttributes: [.font: font])
-        style.draw(sample, font: font, at: NSPoint(x: round(bounds.midX - size.width / 2),
+        LyricTransparency.draw {
+            style.draw(sample, font: font, at: NSPoint(x: round(bounds.midX - size.width / 2),
                    y: round(bounds.midY - size.height / 2)), width: size.width, progress: 0.55)
+        }
     }
 }
 
@@ -70,9 +72,13 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
     private let fonts = NSPopUpButton(frame: .zero, pullsDown: false)
     private var outside: Any?
     private var localClick: Any?
+    private let sourceHeader = NSButton()
+    private let sourceDetails = NSView(frame: NSRect(x: 20, y: 391, width: 322, height: 136))
+    private let sourceStatus = NSTextField(labelWithString: "")
+    private var sourceControls: [NSButton] = []
     private let disclosure = NSButton()
+    private let centerButton = NSButton()
     private var rows: [SizeControl] = []
-    private static let collapsedKey = "lyricDimensionsCollapsed"
     private let sizeControl: SizeControl
     private let widthControl: SizeControl
     private var picking = false
@@ -88,7 +94,7 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         self.performAction = performAction
         sizeControl = SizeControl { [weak overlay] in overlay?.lyrics.needsDisplay = true }
         widthControl = overlay.widthControl()
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 362, height: 568),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 362, height: 602),
                    styleMask: [.borderless], backing: .buffered, defer: false)
         title = "Lyra · 歌词外观"
         isMovable = true
@@ -127,9 +133,12 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         titleLabel.frame = NSRect(x: 19, y: 529, width: 48, height: 24)
         background.addSubview(titleLabel)
         let keys = NSButton()
-        button(keys, "shortcuts", "keyboard", "快捷键与分应用播放控制", 76, 527, 88)
+        button(keys, "shortcuts", "keyboard", "快捷键与分应用播放控制", 67, 527, 77)
         keys.title = "  快捷键"
         keys.imagePosition = .imageLeft
+        button(centerButton, "horizontalCenter", "align.horizontal.center", "在歌词所在屏幕水平居中，保留垂直位置", 148, 527, 88)
+        centerButton.title = "  水平居中"
+        centerButton.imagePosition = .imageLeft
         button(visibility, "visible", "eye", "显示或隐藏歌词", 146, 527, 126)
         updateVisibility()
         button(NSButton(), "settings", "gearshape", "歌词与通用设置", 314, 527, 32)
@@ -149,14 +158,44 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         load.frame = NSRect(x: 270,y: 395,width: 72,height: 32)
         load.identifier = NSUserInterfaceItemIdentifier("importFonts")
         background.addSubview(load)
-        button(disclosure, "dimensions", "chevron.down", "尺寸与淡入淡出", 20, 358, 322)
+        for view in background.subviews { view.frame.origin.y += 34 }
+        button(sourceHeader, "sources", "chevron.right", "歌词来源", 20, 392, 322)
+        sourceHeader.imagePosition = .imageLeft
+        sourceHeader.alignment = .left
+        sourceHeader.cell?.lineBreakMode = .byTruncatingTail
+        sourceHeader.title = "  歌词来源"
+        sourceDetails.isHidden = true
+        background.addSubview(sourceDetails)
+        sourceStatus.font = .systemFont(ofSize: 12)
+        sourceStatus.textColor = .secondaryLabelColor
+        sourceStatus.lineBreakMode = .byTruncatingTail
+        sourceStatus.frame = NSRect(x: 17, y: 111, width: 304, height: 20)
+        sourceDetails.addSubview(sourceStatus)
+        let options = [("platformOnline", "向 QQ 音乐和酷狗查询各自歌词"),
+                       ("panelLyrics", "读取 Spotify 和汽水歌词面板"),
+                       ("neteaseOnline", "为网易云曲目查询网易云歌词"),
+                       ("online", "官方歌词缺失时使用 LRCLIB")]
+        for (index, option) in options.enumerated() {
+            let toggle = NSButton(checkboxWithTitle: option.1, target: self, action: #selector(tap(_:)))
+            toggle.identifier = NSUserInterfaceItemIdentifier(option.0)
+            toggle.frame = NSRect(x: 15, y: 84 - index * 27, width: 307, height: 24)
+            sourceDetails.addSubview(toggle)
+            sourceControls.append(toggle)
+        }
+        button(disclosure, "dimensions", "chevron.down", "显示", 20, 358, 322)
         disclosure.imagePosition = .imageLeft
         disclosure.alignment = .left
         for view in background.subviews { view.autoresizingMask = [.minYMargin] }
 
-        rows = [sizeControl, widthControl, overlay.heightControl(), FadeDuration.fadeIn.control(), FadeDuration.fadeOut.control()]
+        let transparency = SizeControl(title: "透明度", unit: "%", range: 0...100, initial: LyricTransparency.percent) { [weak self] percent in
+            prefs.set(percent, forKey: LyricTransparency.key)
+            self?.overlay.lyrics.needsDisplay = true
+            self?.preview.needsDisplay = true
+        }
+        rows = [sizeControl, widthControl, overlay.heightControl(), FadeDuration.fadeIn.control(), FadeDuration.fadeOut.control(), transparency]
+        resizeSection(transparency.frame.height)
         for (i, row) in rows.enumerated() {
-            let y = 316 - i * 38
+            let y = 164 + (rows.count - 1 - i) * 38
             row.value.nextKeyView = rows[(i + 1) % rows.count].value
             row.setFrameOrigin(NSPoint(x: 20, y: y))
             background.addSubview(row)
@@ -215,23 +254,60 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         effects.setAccessibilityLabel("文字特效")
         background.addSubview(effects)
         refreshStyle()
-        setCollapsed(prefs.bool(forKey: Self.collapsedKey))
+        setCollapsed(true)
+        setSourcesCollapsed(true)
+    }
+
+    func updateSources(player: String?, status: String, hint: String?, enabled: Set<String>) {
+        let following = player.map { "正在跟随 " + $0 } ?? "未播放"
+        let summary = sourceDetails.isHidden && player != nil ? status : following
+        let title = NSMutableAttributedString(string: "  歌词来源", attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
+        title.append(NSAttributedString(string: "     " + summary, attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
+        sourceHeader.attributedTitle = title
+        sourceHeader.toolTip = following + " · " + status
+        sourceHeader.setAccessibilityLabel("歌词来源，" + following + "，" + status)
+        sourceStatus.stringValue = [status, hint].compactMap { $0 }.joined(separator: " · ")
+        sourceStatus.toolTip = sourceStatus.stringValue
+        for control in sourceControls {
+            let key = control.identifier!.rawValue
+            control.state = enabled.contains(key) ? .on : .off
+            control.isEnabled = key == "online" || NetEaseMedia.executable != nil
+        }
+    }
+
+    private func setSourcesCollapsed(_ collapsed: Bool) {
+        sourceHeader.image = NSImage(systemSymbolName: collapsed ? "chevron.right" : "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        guard sourceDetails.isHidden != collapsed else { return }
+        sourceDetails.isHidden = collapsed
+        // Keep the lower section in place within the content view as the header moves.
+        disclosure.autoresizingMask = []
+        sourceDetails.autoresizingMask = []
+        resizeSection(sourceDetails.frame.height * (collapsed ? -1 : 1))
+        disclosure.autoresizingMask = [.minYMargin]
+        sourceDetails.autoresizingMask = [.minYMargin]
     }
 
     private func setCollapsed(_ collapsed: Bool) {
         let symbol = collapsed ? "chevron.right" : "chevron.down"
         disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
-        disclosure.title = "  尺寸与淡入淡出"
-        disclosure.toolTip = collapsed ? "展开字号、框宽、框高、淡入和淡出" : "收起尺寸与淡入淡出"
+        disclosure.title = "  显示"
+        disclosure.toolTip = collapsed ? "展开显示设置，调节尺寸、淡入淡出和透明度" : "收起显示设置"
         disclosure.setAccessibilityLabel(disclosure.toolTip)
         guard rows.first?.isHidden != collapsed else { return }
         let delta = rows.reduce(CGFloat.zero) { $0 + $1.frame.height } * (collapsed ? -1 : 1)
         for row in rows { row.isHidden = collapsed }
+        resizeSection(delta)
+    }
+
+    private func resizeSection(_ delta: CGFloat) {
         var rect = frame
         rect.origin.y -= delta
         rect.size.height += delta
-        if isVisible, !collapsed, let visible = screen?.visibleFrame {
+        if isVisible, delta > 0, let visible = screen?.visibleFrame {
             rect.origin.y = max(visible.minY + 6, rect.origin.y)
         }
         setFrame(rect, display: isVisible)
@@ -293,11 +369,11 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         visibility.image = NSImage(systemSymbolName: overlay.isVisible ? "eye" : "eye.slash", accessibilityDescription: hint)
         visibility.title = "  " + (shortcut.isEmpty ? hint : shortcut)
         visibility.imagePosition = .imageLeft
-        fitButton(visibility, trailing: 296)
-        if visibility.frame.minX < 170 {
+        fitButton(visibility, trailing: 310)
+        if visibility.frame.minX < centerButton.frame.maxX + 4 {
             visibility.title = ""
             visibility.imagePosition = .imageOnly
-            visibility.frame = NSRect(x: 264, y: visibility.frame.minY, width: 32, height: 30)
+            visibility.frame = NSRect(x: 253, y: visibility.frame.minY, width: 40, height: 30)
         }
         visibility.toolTip = shortcut.isEmpty ? hint : hint + "  " + shortcut
         visibility.setAccessibilityLabel(hint)
@@ -306,6 +382,7 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
     func present(near point: NSPoint) {
         let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame.insetBy(dx: 6, dy: 6) else { return }
+        if !isVisible { setCollapsed(true); setSourcesCollapsed(true) }
         let x = min(max(visible.minX, point.x - frame.width / 2), visible.maxX - frame.width)
         let proposedY = point.y - frame.height - 6
         let y = proposedY < visible.minY ? min(point.y + 6, visible.maxY - frame.height) : proposedY
@@ -366,10 +443,21 @@ final class AppearancePanel: NSPanel, NSWindowDelegate {
         guard let key = sender.identifier?.rawValue else { return }
         makeFirstResponder(nil)
         switch key {
+        case "sources":
+            let collapse = !sourceDetails.isHidden
+            if !collapse, let visible = screen?.visibleFrame, frame.height + sourceDetails.frame.height > visible.height - 12 {
+                setCollapsed(true)
+            }
+            setSourcesCollapsed(collapse)
+            performAction("sources")
+        case "horizontalCenter": overlay.centerHorizontally()
         case "dimensions":
             let collapse = !rows[0].isHidden
+            if !collapse, let visible = screen?.visibleFrame, frame.height + rows.reduce(CGFloat.zero, { $0 + $1.frame.height }) > visible.height - 12 {
+                setSourcesCollapsed(true)
+                performAction("sources")
+            }
             setCollapsed(collapse)
-            prefs.set(collapse, forKey: Self.collapsedKey)
         case "picker":
             let picker = NSColorPanel.shared
             picking = true

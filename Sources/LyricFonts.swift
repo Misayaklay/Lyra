@@ -77,14 +77,25 @@ enum LyricFonts {
             }
         }
         popup.menu?.addItem(.separator())
-        let manager = NSFontManager.shared
-        let families = manager.availableFontFamilies.map { family in
-            (manager.localizedName(forFamily: family, face: nil),family)
-        }.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
-        for (label,family) in families {
-            if let face = manager.font(withFamily: family,traits: [],weight: 5,size: 16) { add(label,face.fontName) }
+        let styles = [
+            ("宋体", ["STSong", "SongtiSC-Regular", "STSongti-SC-Regular"]),
+            ("楷书", ["STKaiti", "KaitiSC-Regular", "STKaitiSC-Regular"]),
+            ("圆体", ["YuantiSC-Regular", "STYuanti-SC-Regular", "HiraMaruProN-W4"]),
+            ("手写", ["HanziPenSC-W3", "HannotateSC-W5", "WawatiSC-Regular"]),
+            ("英文花体", ["SnellRoundhand", "Apple-Chancery"]),
+            ("等宽", ["Menlo-Regular", "Monaco"])
+        ]
+        var seen = Set(custom.keys)
+        for (style, choices) in styles {
+            if let font = choices.lazy.compactMap({ NSFont(name: $0, size: 16) }).first,
+               seen.insert(font.fontName).inserted {
+                add(style + " · " + (font.familyName ?? font.fontName), font.fontName)
+            }
         }
         let name = selected
+        if !name.isEmpty && !seen.contains(name), let font = NSFont(name: name, size: 16) {
+            add("当前 · " + (font.displayName ?? name), name)
+        }
         popup.selectItem(at: popup.itemArray.firstIndex { $0.representedObject as? String == name } ?? 0)
     }
 }

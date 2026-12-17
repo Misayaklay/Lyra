@@ -84,6 +84,15 @@ struct Timeline {
         return (line.text, min(1, max(0, progress)))
     }
 
+    func nextChange(after time: Double) -> Double? {
+        let i = index(at: time)
+        let next = i + 1 < lines.count ? lines[i + 1].time : nil
+        if i >= 0, i == lastLyricIndex, let end = lines[i].end, end > time {
+            return min(next ?? end, end)
+        }
+        return next
+    }
+
     func index(at time: Double) -> Int {
         var low = 0, high = lines.count
         while low < high {

@@ -10,13 +10,14 @@ if CommandLine.arguments.dropFirst().first == "--transport" {
 prefs.register(defaults: ["size": 28])
 
 final class App: NSObject, NSApplicationDelegate {
+    private var iconObservation: NSKeyValueObservation?
     private var status: NSStatusItem!
     private var panel: FloatingPanel!
     private let nowPlaying = NowPlayingPanel()
     private var appearance: AppearancePanel?
     private let reader = MusicReader()
     private let loginItem = LoginItem()
-    private let netease = NetEaseReader()
+    private let sessions = MusicSessionReader()
     private var router = PlaybackRouter()
     private var neteaseOnline: Bool {
         prefs.object(forKey: "neteaseOnline") as? Bool ?? prefs.bool(forKey: "online")
@@ -24,17 +25,24 @@ final class App: NSObject, NSApplicationDelegate {
     private var playback = Playback()
     private var timeline = Timeline("")
     private var loading: Task<Void, Never>?
-    private var watchingApple: Task<Void, Never>?
+    private var watchingLyrics: Task<Void, Never>?
+    private var follow = PanelFollow()
+    private var platformOnline: Bool {
+        prefs.object(forKey: "platformOnline") as? Bool ?? prefs.bool(forKey: "online")
+    }
+    private var panelEnabled: Bool { prefs.object(forKey: "panelLyrics") as? Bool ?? true }
     private var waitingForPlayback = false
-    private var note = "正在连接「音乐」…"
+    private var note = "正在连接「音乐」…" { didSet { refreshSources() } }
     private var source = "" {
         didSet {
             // The borderless panel has no visible title bar. Expose the source to VoiceOver.
+            refreshSources()
             panel?.title = source.isEmpty ? "Lyra" : "Lyra · " + source
         }
     }
     private var shortcut: Shortcut?
     private var settingsKey: Shortcut?
+    private var lockKey: Shortcut?
     private var volumeKeys: VolumeKeys?
     private var adjustment = 0
     private var offset: Int {
@@ -50,24 +58,31 @@ final class App: NSObject, NSApplicationDelegate {
     private var first = true
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ConversationLink.shared.start()
         panel = FloatingPanel()
         panel.lyrics.options = { [weak self] in self?.openAppearance(at: NSEvent.mouseLocation) }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = LyraMark.menuIcon()
+        iconObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self] app, _ in
+            guard let button = self?.status.button else { return }
+            LyraMark.apply(to: button, appearance: app.effectiveAppearance)
+        }
         shortcut = Shortcut { [weak self] in self?.toggleVisibility() }
         settingsKey = Shortcut(forSettings: true) { [weak self] in
             guard NSApp.modalWindow == nil else { return }
             self?.openAppearance(at: NSEvent.mouseLocation)
+        }
+        lockKey = Shortcut(custom: Shortcut.lockBinding) { [weak self] in
+            self?.performAction("locked")
         }
         volumeKeys = VolumeKeys()
         status.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
         nowPlaying.musicFallback = { [weak self] in self?.playback ?? Playback() }
         nowPlaying.command = { [weak self] command, player, song in
             PlayerBridge.queue.async {
-                let success = PlayerBridge.send(command, to: player, song: song)
+                let failure = PlayerBridge.send(command, to: player, song: song)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.nowPlaying.accepts(player, song) else { return }
-                    if !success { self.nowPlaying.failed(player) }
+                    if let failure { self.nowPlaying.failed(player, failure) }
                 }
             }
         }
@@ -78,17 +93,10 @@ final class App: NSObject, NSApplicationDelegate {
                                                 object: nil, queue: .main) { [weak self] _ in self?.panel.restorePosition() }
         panel.orderFrontRegardless()
         reader.update = { [weak self] state in self?.receive(state) }
-        netease.update = reader.update
+        sessions.update = reader.update
         reader.start()
-        netease.start()
+        sessions.start()
         tick()
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            guard let self, self.panel.isVisible else { return }
-            if self.playback.playing || self.panel.lyrics.fading { self.tick() }
-        }
-        timer.tolerance = 0.002
-        self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     func applicationDidResignActive(_ notification: Notification) {
@@ -96,12 +104,14 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ConversationLink.shared.stop()
         shortcut = nil
         settingsKey = nil
+        lockKey = nil
         volumeKeys = nil
         reader.stop()
-        netease.stop()
-        watchingApple?.cancel()
+        sessions.stop()
+        watchingLyrics?.cancel()
         loading?.cancel()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -121,14 +131,15 @@ final class App: NSObject, NSApplicationDelegate {
     private func load(bypassCache: Bool = false) {
         adjustment = playback.song.map { prefs.integer(forKey: "offset." + $0.key) } ?? 0
         loading?.cancel()
-        watchingApple?.cancel()
+        watchingLyrics?.cancel()
         waitingForPlayback = false
+        follow = PanelFollow()
         timeline = Timeline("")
         source = ""
         guard let song = playback.song else {
             switch playback.error {
             case -1743, -1744: note = "请在「隐私与安全性 → 自动化」中允许 Lyra 访问「音乐」"
-            case nil, -1728, -600: note = "请在 Apple Music 或网易云音乐中播放歌曲"
+            case nil, -1728, -600: note = "请在支持的音乐播放器中播放歌曲"
             case let code?: note = "暂时无法读取「音乐」(\(code))，正在重试"
             }
             return
@@ -137,8 +148,16 @@ final class App: NSObject, NSApplicationDelegate {
             loadNetEase(song, bypassCache: bypassCache)
             return
         }
+        if let provider = PlatformLyrics(playback.player) {
+            loadPlatform(provider, song, bypassCache: bypassCache)
+            return
+        }
+        if playback.player != .apple {
+            loadFallback(song, bypassCache: bypassCache)
+            return
+        }
         note = "正在读取 Apple Music 同步歌词…"
-        watchingApple = Task { @MainActor [weak self] in
+        watchingLyrics = Task { @MainActor [weak self] in
             var lastID: Int64 = 0
             var pass = 0
             while !Task.isCancelled {
@@ -161,6 +180,62 @@ final class App: NSObject, NSApplicationDelegate {
                 pass += 1
                 let seconds = pass == 1 ? 0.65 : (pass < 4 ? 1.5 : 4.0)
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            }
+        }
+    }
+
+    private func loadPlatform(_ provider: PlatformLyrics, _ song: Song, bypassCache: Bool) {
+        let player = playback.player
+        if let local = try? Library.read(Library.file(song, local: true)) {
+            timeline = local
+            source = "本地 LRC"
+            return
+        }
+        note = "正在读取" + player.rawValue + "歌词…"
+        if provider.usesPanel {
+            guard panelEnabled && AXIsProcessTrusted() else {
+                loadFallback(song, bypassCache: bypassCache)
+                return
+            }
+            watchingLyrics = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    let line = await Task.detached(priority: .utility) { PanelLyrics.line(player) }.value
+                    guard !Task.isCancelled, let self, self.playback.player == player, self.playback.song == song else { return }
+                    let hadLine = self.follow.line != nil
+                    if self.follow.receive(line, at: self.playback.seconds()) {
+                        self.loadFallback(song, bypassCache: bypassCache)
+                    }
+                    self.tick()
+                    if hadLine != (self.follow.line != nil) { self.refreshSources() }
+                    let delay: UInt64 = self.playback.playing && self.follow.misses < 3 ? 350_000_000 : 1_800_000_000
+                    try? await Task.sleep(nanoseconds: delay)
+                }
+            }
+            return
+        }
+        let url = provider.file(song)
+        if !bypassCache, let cached = try? Library.read(url) {
+            timeline = cached
+            source = player.rawValue + "缓存"
+            return
+        }
+        guard platformOnline else {
+            loadFallback(song, bypassCache: bypassCache)
+            return
+        }
+        loading = Task { @MainActor [weak self] in
+            do {
+                let raw = try await provider.online(song)
+                guard !Task.isCancelled, let self, self.playback.player == player, self.playback.song == song else { return }
+                self.timeline = Timeline(raw)
+                self.source = player.rawValue
+                self.tick()
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? raw.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                guard !Task.isCancelled, let self, self.playback.player == player, self.playback.song == song else { return }
+                self.loadFallback(song, bypassCache: bypassCache)
+                self.tick()
             }
         }
     }
@@ -216,7 +291,7 @@ final class App: NSObject, NSApplicationDelegate {
             asking = true
             let alert = NSAlert()
             alert.messageText = "允许 Lyra 在线匹配歌词吗？"
-            alert.informativeText = "网易云曲目会向网易云查询歌词。没有播放器同步歌词或本地歌词时，将把歌名和歌手发送给 LRCLIB。可随时在菜单里更改。"
+            alert.informativeText = "网易云、QQ 音乐和酷狗曲目会向各自平台查询歌词。没有播放器同步歌词或本地歌词时，将把歌名和歌手发送给 LRCLIB。可随时在菜单里更改。"
             alert.addButton(withTitle: "在线匹配")
             alert.addButton(withTitle: "只用本地")
             NSApp.activate(ignoringOtherApps: true)
@@ -252,18 +327,31 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
     private func tick() {
+        timer?.invalidate()
+        timer = nil
+        guard panel.isVisible else { return }
         let time = playback.seconds() + Double(offset) / 10
         let cue = timeline.cue(at: time, duration: playback.song?.duration ?? 0)
-        panel.lyrics.transition(to: cue.text, progress: cue.progress)
+        panel.lyrics.transition(to: follow.line ?? cue.text, progress: follow.line == nil ? cue.progress : follow.progress(at: playback.seconds()))
+        let delay: Double
+        if panel.lyrics.fading || (playback.playing && panel.lyrics.animatingProgress) {
+            delay = 1.0 / 30
+        } else if playback.playing, follow.line == nil, let next = timeline.nextChange(after: time) {
+            delay = max(0.01, (next - time) / max(playback.speed, 0.01))
+        } else { return }
+        let wake = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.tick() }
+        wake.tolerance = min(0.01, delay / 10)
+        timer = wake
+        RunLoop.main.add(wake, forMode: .common)
     }
 
     private func show() {
-        tick()
         panel.orderFrontRegardless()
+        tick()
     }
 
     private func toggleVisibility() {
-        if panel.isVisible { panel.orderOut(nil) } else { show() }
+        if panel.isVisible { panel.orderOut(nil); timer?.invalidate(); timer = nil } else { show() }
         appearance?.updateVisibility()
     }
 
@@ -290,6 +378,25 @@ final class App: NSObject, NSApplicationDelegate {
                                      performAction: { [weak self] in self?.performAction($0) })
         appearance = editor
         editor.present(near: point)
+        refreshSources()
+    }
+
+    private func refreshSources() {
+        guard let appearance, appearance.isVisible else { return }
+        let displayed = follow.line == nil ? source : playback.player.rawValue + "歌词面板"
+        var hint: String?
+        if NetEaseMedia.executable == nil { hint = "第三方播放器需要 media-control" }
+        else if PlatformLyrics(playback.player)?.usesPanel == true && panelEnabled && follow.line == nil {
+            hint = AXIsProcessTrusted() ? "请打开同步歌词面板" : "需要辅助功能权限"
+        }
+        var enabled = Set<String>()
+        if platformOnline { enabled.insert("platformOnline") }
+        if panelEnabled { enabled.insert("panelLyrics") }
+        if neteaseOnline { enabled.insert("neteaseOnline") }
+        if prefs.bool(forKey: "online") { enabled.insert("online") }
+        appearance.updateSources(player: playback.song == nil ? nil : playback.player.rawValue,
+                                 status: displayed.isEmpty ? note : "歌词来自 " + displayed,
+                                 hint: hint, enabled: enabled)
     }
 
     private func settingsMenu() -> NSMenu {
@@ -305,17 +412,9 @@ final class App: NSObject, NSApplicationDelegate {
         let settings = menu
         item("锁定并穿透鼠标", "locked", checked: prefs.bool(forKey: "locked"), into: settings)
         item("移回屏幕底部", "center", into: settings)
+        item("允许网页脚本后备控制", "controlBrowserTabs", checked: prefs.bool(forKey: "controlBrowserTabs"), into: settings)
+        item("允许弹出 Edge 媒体面板", "allowEdgeMediaPanel", checked: prefs.bool(forKey:"allowEdgeMediaPanel"), into: settings)
         settings.addItem(.separator())
-        if playback.song != nil {
-            item("正在跟随 " + playback.player.rawValue, "", enabled: false, into: settings)
-        }
-        item(source.isEmpty ? note : "歌词来自 " + source, "", enabled: false, into: settings)
-        if NetEaseMedia.executable == nil {
-            item("网易云需要安装 media-control", "", enabled: false, into: settings)
-        } else {
-            item("为网易云曲目查询网易云歌词", "neteaseOnline", checked: neteaseOnline, into: settings)
-        }
-        item("官方歌词缺失时使用 LRCLIB", "online", checked: prefs.bool(forKey: "online"), into: settings)
         if playback.song != nil {
             if source != AppleLyrics.source {
                 if playback.player == .apple {
@@ -359,15 +458,24 @@ final class App: NSObject, NSApplicationDelegate {
         if playback.song != nil {
             active.insert(CardPlayback(playback).source.bundle)
         }
-        let keys = volumeKeys?.menu(active: active) ?? NSMenu()
+        let keys = NSMenu()
         keys.autoenablesItems = false
-        keys.addItem(.separator())
         menuItem("显示或隐藏歌词    " + (shortcut?.current?.label ?? "未设置") + "…", "shortcut", into: keys)
+        menuItem("锁定或解锁歌词    " + (lockKey?.current?.label ?? "未设置") + "…", "lockKey", into: keys)
         menuItem("打开或关闭设置    " + (settingsKey?.current?.label ?? "未设置") + "…", "settingsKey", into: keys)
-        keys.addItem(.separator())
-        menuItem("在歌词上打开设置", "", enabled: false, into: keys)
-        for gesture in SettingsGesture.allCases {
-            menuItem(gesture.label, "gesture", checked: gesture == .current, into: keys).tag = gesture.rawValue
+        let gestures = NSMenu()
+        gestures.autoenablesItems = false
+        let current = SettingsGesture.current
+        menuItem("在歌词上打开设置    " + current.label, "gestureMenu", into: keys).submenu = gestures
+        menuItem("录入修饰键…", "recordGesture", into: gestures)
+        gestures.addItem(.separator())
+        for gesture in SettingsGesture.presets {
+            if gesture == .disabled { gestures.addItem(.separator()) }
+            menuItem(gesture.label, "gesture", checked: gesture == current, into: gestures).tag = gesture.rawValue
+        }
+        if let volumeKeys {
+            keys.addItem(.separator())
+            _ = volumeKeys.menu(active: active, into: keys)
         }
         return keys
     }
@@ -380,11 +488,15 @@ final class App: NSObject, NSApplicationDelegate {
 
     private func performAction(_ key: String) {
         switch key {
+        case "sources": refreshSources(); return
+        case "controlBrowserTabs", "allowEdgeMediaPanel": prefs.set(!prefs.bool(forKey: key), forKey: key); return
         case "login": loginItem.handleSelection(); return
         case "quit": NSApp.terminate(nil)
         case "permission": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
         case "visible": toggleVisibility(); return
         case "resetStyle": appearance?.resetStyle(); return
+        case "recordGesture": SettingsGesture.edit(); return
+        case "lockKey": lockKey?.edit(); return
         case "settingsKey": settingsKey?.edit(); return
         case "shortcut":
             shortcut?.edit()
@@ -406,13 +518,21 @@ final class App: NSObject, NSApplicationDelegate {
         case "neteaseOnline":
             prefs.set(!neteaseOnline, forKey: key)
             if playback.player == .netease { load() }
+        case "platformOnline":
+            prefs.set(!platformOnline, forKey: key)
+            if PlatformLyrics(playback.player)?.usesPanel == false { load() }
+        case "panelLyrics":
+            prefs.set(!panelEnabled, forKey: key)
+            if PlatformLyrics(playback.player)?.usesPanel == true { load() }
         case "online":
+            if prefs.object(forKey: "platformOnline") == nil { prefs.set(platformOnline, forKey: "platformOnline") }
             if prefs.object(forKey: "neteaseOnline") == nil { prefs.set(neteaseOnline, forKey: "neteaseOnline") }
             prefs.set(!prefs.bool(forKey: key), forKey: key)
             if source != AppleLyrics.source { load() }
         case "refresh": load(bypassCache: true)
         default: return
         }
+        refreshSources()
         tick()
     }
 

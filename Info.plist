@@ -9,11 +9,12 @@
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>CFBundleLocalizations</key><array><string>zh_CN</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.16.8</string>
-<key>CFBundleVersion</key><string>29</string>
+<key>CFBundleShortVersionString</key><string>1.21.5</string>
+<key>CFBundleVersion</key><string>55</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSBluetoothAlwaysUsageDescription</key><string>读取 AirPods 电量，在连接时订阅对话感知状态，并按你的选择调节耳机。</string>
 <key>NSAudioCaptureUsageDescription</key><string>Lyra 仅在你调低某个应用的音量时，在本机实时处理该应用的声音，不保存或上传音频。</string>
-<key>NSAppleEventsUsageDescription</key><string>Lyra 需要读取「音乐」的曲目和进度以同步歌词，并按你的操作控制播放和音量。</string>
+<key>NSAppleEventsUsageDescription</key><string>Lyra 需要读取「音乐」的曲目和进度以同步歌词，并按你的操作控制播放和音量。启用后台标签页控制后，可按标题定位浏览器视频并播放或暂停。</string>
 </dict></plist>

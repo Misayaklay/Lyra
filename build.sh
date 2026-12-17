@@ -19,6 +19,6 @@ else
     lipo -create "${bins[@]}" -output "$app/Contents/MacOS/Lyra"
 fi
 cp Info.plist "$app/Contents/"
-cp Lyra.icns LICENSE "$app/Contents/Resources/"
+cp Lyra.icns LyraDark.icns LICENSE docs/Tone-LICENSE.txt "$app/Contents/Resources/"
 ./sign-build.sh
 echo "$PWD/$app"

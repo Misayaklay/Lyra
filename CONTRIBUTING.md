@@ -11,7 +11,7 @@ cd Lyra
 open dist/Lyra.app
 ```
 
-如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.16.8`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
+如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.21.5`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
 
 ## 代码结构
 
@@ -54,7 +54,7 @@ open dist/Lyra.app
 
 ### 查看下载次数
 
-首页徽章按版本分别显示 DMG 和 ZIP 的下载次数，可能有缓存。打开 [GitHub 最新发布数据](https://api.github.com/repos/Misayaklay/Lyra/releases/latest)，在 `assets` 中按文件名查看 `download_count`。安装包合计只加 DMG 和 ZIP，排除校验文件。重复下载也会计数，无法据此确定独立用户数或安装量。v1.16.8 迁移前及旧直链的下载不在统计内。
+首页徽章按版本分别显示 DMG 和 ZIP 的下载次数，可能有缓存。打开 [GitHub 最新发布数据](https://api.github.com/repos/Misayaklay/Lyra/releases/latest)，在 `assets` 中按文件名查看 `download_count`。安装包合计只加 DMG 和 ZIP，排除校验文件。重复下载也会计数，无法据此确定独立用户数或安装量。v1.21.5 迁移前及旧直链的下载不在统计内。
 
 已安装 GitHub CLI 时，可按版本汇总所有正式版安装包的下载次数。
 

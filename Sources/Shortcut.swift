@@ -9,13 +9,14 @@ struct KeyCombo: Codable, Equatable {
     static let fallback = KeyCombo(code: UInt32(kVK_ANSI_L), flags: UInt32(controlKey | optionKey | cmdKey), name: "L")
     private static let functionKeys = [kVK_F1,kVK_F2,kVK_F3,kVK_F4,kVK_F5,kVK_F6,kVK_F7,kVK_F8,kVK_F9,kVK_F10,
                                        kVK_F11,kVK_F12,kVK_F13,kVK_F14,kVK_F15,kVK_F16,kVK_F17,kVK_F18,kVK_F19,kVK_F20]
-    var label: String {
+    var label: String { Self.prefix(flags) + name }
+    static func prefix(_ flags: UInt32) -> String {
         var prefix = ""
         if flags & UInt32(controlKey) != 0 { prefix += "⌃" }
         if flags & UInt32(optionKey) != 0 { prefix += "⌥" }
         if flags & UInt32(shiftKey) != 0 { prefix += "⇧" }
         if flags & UInt32(cmdKey) != 0 { prefix += "⌘" }
-        return prefix + name
+        return prefix
     }
 
     var valid: Bool {
@@ -25,13 +26,18 @@ struct KeyCombo: Codable, Equatable {
             Self.functionKeys.contains(Int(code)))
     }
 
-    static func capture(_ event: NSEvent) -> KeyCombo? {
-        let code = Int(event.keyCode)
+    static func modifiers(_ event: NSEvent) -> UInt32 {
         var flags: UInt32 = 0
         if event.modifierFlags.contains(.control) { flags |= UInt32(controlKey) }
         if event.modifierFlags.contains(.option) { flags |= UInt32(optionKey) }
         if event.modifierFlags.contains(.shift) { flags |= UInt32(shiftKey) }
         if event.modifierFlags.contains(.command) { flags |= UInt32(cmdKey) }
+        return flags
+    }
+
+    static func capture(_ event: NSEvent) -> KeyCombo? {
+        let code = Int(event.keyCode)
+        let flags = modifiers(event)
         let symbols = [kVK_Space: "空格", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫",
                        kVK_ForwardDelete: "⌦", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
                        kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
@@ -44,26 +50,45 @@ struct KeyCombo: Codable, Equatable {
                   text.count == 1, text.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
             name = text.uppercased()
         }
-        let combo = KeyCombo(code: UInt32(code), flags: flags, name: name)
-        return combo.valid ? combo : nil
+        return KeyCombo(code: UInt32(code), flags: flags, name: name)
     }
 }
 
 enum SettingsGesture: Int, CaseIterable {
     case command, option, shift, commandOption, commandShift, optionShift, disabled
+    // Keep raw values 0...6 compatible with previous preferences.
+    case control, controlCommand, controlOption, controlShift, controlCommandOption,
+         controlCommandShift, controlOptionShift, commandOptionShift, all
+    static let presets: [Self] = [.control, .command, .disabled]
     static var current: Self { Self(rawValue: prefs.integer(forKey: "settingsGesture")) ?? .command }
+    static let mask: NSEvent.ModifierFlags = [.control,.option,.shift,.command]
+    var modifiers: NSEvent.ModifierFlags {
+        let choices: [NSEvent.ModifierFlags] = [.command,.option,.shift,[.command,.option],
+            [.command,.shift],[.option,.shift],[],.control,[.control,.command],[.control,.option],
+            [.control,.shift],[.control,.command,.option],[.control,.command,.shift],
+            [.control,.option,.shift],[.command,.option,.shift],Self.mask]
+        return choices[rawValue]
+    }
     var label: String {
         if self == .disabled { return "关闭右键入口" }
-        return ["⌘", "⌥", "⇧", "⌥⌘", "⇧⌘", "⌥⇧"][rawValue] + " + 右键"
+        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols
+            .compactMap { modifiers.contains($0.0) ? $0.1 : nil }.joined() + " + 右键"
     }
     func matches(_ flags: NSEvent.ModifierFlags) -> Bool {
-        let choices: [NSEvent.ModifierFlags] = [.command, .option, .shift, [.command,.option],
-                                               [.command,.shift], [.option,.shift]]
-        return self != .disabled && flags.intersection([.command,.option,.shift,.control]) == choices[rawValue]
+        self != .disabled && flags.intersection(Self.mask) == modifiers
+    }
+    static func edit() {
+        let window = ShortcutEditor(shortcut: nil)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.runModal(for: window)
+        window.close()
     }
 }
 
 final class Shortcut {
+    static let lockBinding = (key: "lockShortcut", title: "锁定或解锁歌词的快捷键")
     private var key: EventHotKeyRef?
     private var handler: EventHandlerRef?
     let forSettings: Bool
@@ -101,7 +126,7 @@ final class Shortcut {
             guard result == noErr, id.signature == shortcut.signature, id.id == shortcut.activeID else {
                 return OSStatus(eventNotHandledErr)
             }
-            if let editor = NSApp.modalWindow as? ShortcutEditor { editor.record(shortcut.current) }
+            if let editor = NSApp.modalWindow as? ShortcutEditor { if editor.isKeyWindow { editor.record(shortcut.current) } }
             else { shortcut.action() }
             return noErr
         }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
@@ -169,15 +194,20 @@ final class ShortcutEditor: NSPanel {
     private let saveButton = NSButton()
     private var pending: KeyCombo?
 
-    init(shortcut: Shortcut) {
+    private let gestureMode: Bool
+    private(set) var gesture: SettingsGesture?
+    private var heldGesture: NSEvent.ModifierFlags = []
+
+    init(shortcut: Shortcut?) {
+        gestureMode = shortcut == nil
         self.shortcut = shortcut
         super.init(contentRect: NSRect(x: 0, y: 0, width: 410, height: 208),
                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        title = shortcut.customTitle ?? (shortcut.forSettings ? "打开或关闭设置的快捷键" : "显示或隐藏歌词的快捷键")
+        title = gestureMode ? "在歌词上打开设置" : shortcut?.customTitle ?? (shortcut?.forSettings == true ? "打开或关闭设置的快捷键" : "显示或隐藏歌词的快捷键")
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         level = .modalPanel
-        let current = NSTextField(labelWithString: "当前快捷键    " + (shortcut.current?.label ?? "未设置"))
+        let current = NSTextField(labelWithString: "当前快捷键    " + (gestureMode ? SettingsGesture.current.label : shortcut?.current?.label ?? "未设置"))
         current.frame = NSRect(x: 23, y: 165, width: 365, height: 20)
         current.textColor = .secondaryLabelColor
         contentView?.addSubview(current)
@@ -206,14 +236,57 @@ final class ShortcutEditor: NSPanel {
             control.action = action
             contentView?.addSubview(control)
         }
-        button(NSButton(), shortcut.optional ? "清除快捷键" : "恢复默认", 15, 103, #selector(reset))
+        button(NSButton(), gestureMode ? "关闭入口" : shortcut?.optional == true ? "清除快捷键" : "恢复默认", 15, 103, #selector(reset))
         button(NSButton(), "取消", 220, 82, #selector(cancel))
         button(saveButton, "保存", 304, 90, #selector(commit))
         saveButton.keyEquivalent = "\r"
         saveButton.isEnabled = false
+        if gestureMode {
+            display.stringValue = "… + 右键"
+            hint.stringValue = "只需按住 ⌃、⌥、⇧、⌘ 中的一个或多个，无需点击右键。"
+        }
+    }
+
+    private var held: UInt32 = 0
+    override func resignKey() {
+        heldGesture = []
+        if pending == nil && held != 0 { preview(0) }
+        held = 0
+        super.resignKey()
+    }
+
+    private func preview(_ flags: UInt32) {
+        pending = nil
+        saveButton.isEnabled = false
+        display.stringValue = flags == 0 ? "请按下新的组合键" : KeyCombo.prefix(flags)
+        display.font = .systemFont(ofSize: flags == 0 ? 17 : 23, weight: .medium)
+        hint.textColor = .secondaryLabelColor
+        hint.stringValue = flags == 0 ? "使用 ⌘、⌥ 或 ⌃ 搭配其他键，也可单独使用 F1–F20。" : "继续按下主键，按 Esc 取消。"
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .flagsChanged {
+            if gestureMode {
+                let next = event.modifierFlags.intersection(SettingsGesture.mask)
+                if !next.subtracting(heldGesture).isEmpty,
+                   let match = SettingsGesture.allCases.first(where: { $0.matches(next) }) {
+                    gesture = match
+                    display.stringValue = match.label
+                    display.font = .systemFont(ofSize: 21, weight: .medium)
+                    saveButton.isEnabled = true
+                    hint.stringValue = "右键已固定，按回车保存，按 Esc 取消。"
+                }
+                heldGesture = next
+                super.sendEvent(event)
+                return
+            }
+            let next = KeyCombo.modifiers(event)
+            // Releasing part of a completed chord must not erase the candidate.
+            if next != held && (pending == nil || next & ~held != 0) { preview(next) }
+            held = next
+            super.sendEvent(event)
+            return
+        }
         guard event.type == .keyDown else { super.sendEvent(event); return }
         guard !event.isARepeat else { return }
         if event.keyCode == kVK_Escape { cancel(); return }
@@ -225,15 +298,20 @@ final class ShortcutEditor: NSPanel {
     }
 
     func record(_ combo: KeyCombo?) {
-        pending = combo
-        saveButton.isEnabled = combo != nil
+        guard !gestureMode else { return }
+        if let combo { held = combo.flags }
+        pending = combo?.valid == true ? combo : nil
+        saveButton.isEnabled = pending != nil
         display.stringValue = combo?.label ?? "请重新按键"
         display.font = .systemFont(ofSize: combo == nil ? 17 : 23, weight: .medium)
-        hint.textColor = combo == nil ? .systemRed : .secondaryLabelColor
-        hint.stringValue = combo == nil ? "请搭配 ⌘、⌥ 或 ⌃ 使用，避免影响正常输入。" : "按回车保存，按 Esc 取消，或继续按键修改。"
+        hint.textColor = pending == nil ? .systemRed : .secondaryLabelColor
+        hint.stringValue = pending == nil ? "请搭配 ⌘、⌥ 或 ⌃ 使用，避免影响正常输入。" : "按回车保存，按 Esc 取消，或继续按键修改。"
     }
     @objc private func reset() {
-        if shortcut?.optional == true {
+        if gestureMode {
+            prefs.set(SettingsGesture.disabled.rawValue, forKey: "settingsGesture")
+            NSApp.stopModal(withCode: .OK)
+        } else if shortcut?.optional == true {
             shortcut?.clearOptionalKey()
             NSApp.stopModal(withCode: .OK)
         } else { record(.standard) }
@@ -244,7 +322,19 @@ final class ShortcutEditor: NSPanel {
         super.close()
     }
     @objc private func commit() {
+        if gestureMode {
+            guard let gesture else { return }
+            prefs.set(gesture.rawValue, forKey: "settingsGesture")
+            NSApp.stopModal(withCode: .OK)
+            return
+        }
         guard let pending else { return }
+        if pending.flags == UInt32(controlKey), let number = VolumeRouting.codes.firstIndex(of: Int(pending.code)),
+           (prefs.dictionary(forKey: "volumeControlNumbers") as? [String:Int])?.values.contains(number) == true {
+            hint.textColor = .systemRed
+            hint.stringValue = "该编号已用于分应用媒体键，请换一组。"
+            return
+        }
         if shortcut?.save(pending) == true {
             NSApp.stopModal(withCode: .OK)
         } else {

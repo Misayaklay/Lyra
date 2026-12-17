@@ -208,6 +208,10 @@ final class VolumeKeys: NSObject {
                     if let tap = owner.tap { CGEvent.tapEnable(tap: tap, enable: true) }
                     return pass
                 }
+                if NSApp.modalWindow is ShortcutEditor {
+                    owner.routing.resetHeld()
+                    return pass
+                }
                 if type == .keyDown || type == .keyUp {
                     let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
                     let taken = owner.routing.digit(code:code, down:type == .keyDown,
@@ -283,9 +287,8 @@ final class VolumeKeys: NSObject {
         if updated.bind(app,number) { save(updated) }
     }
 
-    func menu(active: Set<String>) -> NSMenu {
+    func menu(active: Set<String>, into menu: NSMenu = NSMenu()) -> NSMenu {
         updateTap()
-        let menu = NSMenu()
         if live && !routing.bindings.isEmpty && tap == nil {
             add(menu,"媒体键未生效 · 打开辅助功能…") { [weak self] in self?.permission() }
         }

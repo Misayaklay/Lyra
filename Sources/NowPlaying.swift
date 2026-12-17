@@ -54,7 +54,9 @@ struct CardPlayback {
     let timestamp: Double
 
     init(_ music: Playback) {
-        source = music.player == .apple ? .apple : .netease
+        if music.player == .apple { source = .apple }
+        else if music.player == .netease { source = .netease }
+        else { source = .system(bundle: music.player.bundle, item: music.song?.title ?? "") }
         song = music.song
         playing = music.playing
         position = music.position
@@ -135,13 +137,23 @@ enum PlayerBridge {
     }
 
     static func run(_ path: String?, _ args: [String]) -> Data? {
+        run(path, args, input: nil)
+    }
+
+    static func run(_ path: String?, _ args: [String], input: Data?) -> Data? {
         guard let path else { return nil }
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
+        let stdin = input.map { _ in Pipe() }
+        if let stdin { p.standardInput = stdin }
         do { try p.run() } catch { return nil }
+        if let input, let stdin {
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+            try? stdin.fileHandleForWriting.close()
+        }
         DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
             if p.isRunning { p.terminate() }
         }
@@ -186,30 +198,40 @@ enum PlayerBridge {
     }
 
     // A numbered shortcut targets an app even if its track changed since opening the menu.
-    // Only Music has a direct transport. Never fall back to a different Now Playing owner.
+    // Never send a global command to a different Now Playing owner.
     static func sendShortcut(_ command: Transport, app: String,
                              current: () -> [String: Any]? = { systemItem() },
-                             execute: (String?, [String]) -> Data? = run) -> String? {
+                             execute: (String?, [String]) -> Data? = run,
+                             browser: (String, CardSource?, Song?) -> String? = BrowserMedia.toggle) -> String? {
         if app == AppVolumes.music {
             return execute(Bundle.main.executablePath, ["--transport"] + command.media) == nil
                 ? "请检查音乐自动化权限" : nil
         }
         guard let tool = NetEaseMedia.executable else { return "需要 media-control" }
         guard let item = current(), CardPlayback(item)?.source.bundle == app else {
+            if command == .toggle && BrowserMedia.ids.contains(app) { return browser(app, nil, nil) }
             return "请先在该应用中播放"
         }
         return execute(tool, command.media) == nil ? "播放控制不可用" : nil
     }
 
-    static func send(_ command: Transport, to player: CardSource, song: Song) -> Bool {
+    static func send(_ command: Transport, to player: CardSource, song: Song,
+                     current: () -> [String: Any]? = { systemItem() },
+                     execute: (String?, [String]) -> Data? = run,
+                     browser: (String, CardSource?, Song?) -> String? = BrowserMedia.toggle) -> String? {
         if player.bundle == "com.apple.Music" {
-            if case .system = player, !sessions(for: player.bundle).contains(where: { matches($0, player, song) }) { return false }
-            return run(Bundle.main.executablePath, ["--transport"] + command.media) != nil
+            if case .system = player, !sessions(for: player.bundle).contains(where: { matches($0, player, song) }) {
+                return "当前曲目已变化"
+            }
+            return execute(Bundle.main.executablePath, ["--transport"] + command.media) == nil ? "请检查音乐自动化权限" : nil
         }
-        // media-control sends commands to the global Now Playing owner only.
-        guard let item = systemItem(),
-              matches(item, player, song) else { return false }
-        return run(NetEaseMedia.executable, command.media) != nil
+        guard let item = current(), matches(item, player, song) else {
+            if command == .toggle && BrowserMedia.ids.contains(player.bundle) {
+                return browser(player.bundle, player, song)
+            }
+            return "请先在播放器中操作"
+        }
+        return execute(NetEaseMedia.executable, command.media) == nil ? "播放控制不可用" : nil
     }
 }
 
@@ -327,8 +349,8 @@ final class MediaRow: NSView {
     @objc private func tap(_ button: NSButton) {
         if let song = state.song { action?(button === toggle ? .toggle : .next, state.source, song) }
     }
-    func failed() {
-        detail.stringValue = "请先在对应应用中播放"
+    func failed(_ message: String) {
+        detail.stringValue = message
         DispatchQueue.main.asyncAfter(deadline: .now()+2) { [weak self] in
             guard let self else { return }
             self.detail.stringValue = self.originalDetail
@@ -343,6 +365,7 @@ final class MediaRow: NSView {
 }
 
 final class NowPlayingPanel: NSPanel, NSWindowDelegate {
+    private let sound = SoundStrip()
     private let volume = VolumeBar(frame: NSRect(x: 14, y: 9, width: 300, height: 24))
     private let cover = NSImageView()
     private let nameField = NSTextField(labelWithString: "")
@@ -389,7 +412,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
     }
 
     func poll() {
-        guard let fallback = musicFallback, !polling, isVisible, Date() >= nextPoll else { return }
+        guard !sound.expanded, let fallback = musicFallback, !polling, isVisible, Date() >= nextPoll else { return }
         guard NetEaseMedia.executable != nil else {
             nextPoll = Date().addingTimeInterval(0.5)
             update(CardPlayback(fallback()))
@@ -435,7 +458,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
                 rows.forEach { $0.removeFromSuperview() }
                 rows = []
                 list.isHidden = true
-                contentView?.subviews.filter { $0 !== list }.forEach { $0.isHidden = false }
+                contentView?.subviews.filter { $0 !== list && $0 !== sound }.forEach { $0.isHidden = false }
                 resizeCard(180)
             }
             update(items.first ?? music, force: switching)
@@ -444,7 +467,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         if rows.isEmpty {
             generation += 1
             track.generation = generation
-            contentView?.subviews.filter { $0 !== list }.forEach { $0.isHidden = true }
+            contentView?.subviews.filter { $0 !== list && $0 !== sound }.forEach { $0.isHidden = true }
             list.isHidden = false
         }
         let old = rows
@@ -461,7 +484,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         for row in old where !rows.contains(row) { row.removeFromSuperview() }
         let height = CGFloat(rows.count) * MediaRow.height
         resizeCard(min(510, height))
-        list.frame = contentView!.bounds
+        list.frame = NSRect(x:0,y:0,width:328,height:min(510,height))
         stack.frame = NSRect(x: 0, y: 0, width: 328, height: height)
         for (i,row) in rows.enumerated() {
             if row.superview == nil { stack.addSubview(row) }
@@ -471,7 +494,13 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         if old.isEmpty { stack.scroll(NSPoint(x: 0, y: height - list.bounds.height)) }
     }
 
-    private func resizeCard(_ height: CGFloat) {
+    private func resizeCard(_ mediaHeight: CGFloat) {
+        let mediaHeight = sound.expanded ? 0 : mediaHeight
+        for view in contentView?.subviews ?? [] where view !== sound {
+            view.isHidden = sound.expanded || (view === list ? rows.isEmpty : !rows.isEmpty)
+        }
+        let height = mediaHeight + SoundStrip.height + sound.extra
+        defer { sound.frame = NSRect(x: 0, y: mediaHeight, width: 328, height: SoundStrip.height + sound.extra) }
         guard frame.height != height else { return }
         var rect = frame
         rect.origin.y = frame.maxY - height
@@ -494,7 +523,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
 
     init() {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 328, height: 180),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 328, height: 180 + SoundStrip.height),
                    styleMask: [.borderless], backing: .buffered, defer: false)
         title = "Lyra · 正在播放"
         delegate = self
@@ -518,6 +547,13 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         list.autohidesScrollers = true
         list.documentView = stack
         list.isHidden = true
+        bg.addSubview(sound)
+        sound.resize = { [weak self] in
+            guard let self else { return }
+            let media: CGFloat = self.rows.isEmpty ? 180 : min(510, CGFloat(self.rows.count) * MediaRow.height)
+            self.resizeCard(media)
+            self.list.frame = NSRect(x: 0, y: 0, width: 328, height: media)
+        }
         bg.addSubview(list)
         bg.addSubview(volume)
         cover.frame = NSRect(x: 15, y: 47, width: 118, height: 118)
@@ -648,10 +684,10 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         refreshTime()
     }
 
-    func failed(_ source: CardSource) {
-        if let row = rows.first(where: { $0.state.source == source }) { row.failed(); return }
+    func failed(_ source: CardSource, _ message: String) {
+        if let row = rows.first(where: { $0.state.source == source }) { row.failed(message); return }
         pendingUntil = .distantPast
-        artist.stringValue = "请先在播放器中操作"
+        artist.stringValue = message
         let token = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.generation == token else { return }
@@ -665,6 +701,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         setFrameOrigin(NSPoint(x: min(max(bounds.minX, point.x - frame.width/2), bounds.maxX - frame.width),
                                y: min(bounds.maxY - frame.height, max(bounds.minY, point.y - frame.height - 5))))
         session += 1
+        sound.refresh(force: true)
         scanned = .distantPast
         polling = false
         nextPoll = .distantPast
@@ -673,7 +710,9 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         makeKeyAndOrderFront(nil)
         poll()
         timer?.invalidate()
-        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.refreshTime(); self?.poll(); AppVolumes.shared.readMusic() }
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.sound.refresh()
+            guard self?.sound.expanded == false else { return }
+            self?.refreshTime(); self?.poll(); AppVolumes.shared.readMusic() }
         timer = t
         RunLoop.main.add(t, forMode: .common)
     }
@@ -683,6 +722,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         timer?.invalidate()
         timer = nil
         orderOut(nil)
+        sound.collapse()
         if !rows.isEmpty { showSessions([], fallback: Playback()) }
     }
     func windowDidResignKey(_ notification: Notification) { dismiss() }

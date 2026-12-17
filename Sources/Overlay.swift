@@ -4,6 +4,24 @@ let prefs = UserDefaults.standard
 let sizeRange = 14...64
 var lyricSize: Int { min(sizeRange.upperBound, max(sizeRange.lowerBound, prefs.integer(forKey: "size"))) }
 
+enum LyricTransparency {
+    static let key = "lyricTransparency"
+    static var percent: Int { min(100, max(0, prefs.integer(forKey: key))) }
+    static var alpha: CGFloat { CGFloat(100 - percent) / 100 }
+
+    static func draw(fade: CGFloat = 1, _ render: () -> Void) {
+        let level = alpha * fade
+        guard level > 0 else { return }
+        guard level < 1, let context = NSGraphicsContext.current?.cgContext else { render(); return }
+        context.saveGState()
+        context.setAlpha(level)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        render()
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+}
+
 enum FadeDuration: String {
     case fadeIn, fadeOut
     static let limits = 0...1000
@@ -43,7 +61,14 @@ final class Overlay: NSView {
     private var inTime = 0.0
     private var outTime = 0.0
     private(set) var fading = false
-    private(set) var opacity = 1.0
+    private(set) var opacity = 1.0 {
+        didSet {
+            // Fade the composited window without rasterizing gradient text on each frame.
+            if let panel = window as? FloatingPanel {
+                if oldValue != opacity { panel.alphaValue = opacity }
+            } else { needsDisplay = true }
+        }
+    }
 
     // Use real time so a pause or seek cannot leave a half-visible line.
     func transition(to text: String, progress: Double, now: Double = ProcessInfo.processInfo.systemUptime) {
@@ -58,7 +83,6 @@ final class Overlay: NSView {
         if fading {
             let elapsed = now - fadeStart
             func ease(_ t: Double) -> Double { t * t * (3 - 2 * t) }
-            needsDisplay = true
             if elapsed < outTime {
                 opacity = outgoing * (1 - ease(elapsed / outTime))
                 return
@@ -85,6 +109,10 @@ final class Overlay: NSView {
         let moved = self.progress != position
         self.progress = position
         if changed || (moved && (style.effect == .karaoke || extent.width > bounds.width - 32)) { needsDisplay = true }
+    }
+
+    var animatingProgress: Bool {
+        !line.isEmpty && progress < 1 && (style.effect == .karaoke || extent.width > bounds.width - 32)
     }
 
     func updateMouseHandling() {
@@ -131,13 +159,9 @@ final class Overlay: NSView {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: layout.viewport).addClip()
-        let context = NSGraphicsContext.current?.cgContext
-        if opacity < 1 {
-            context?.setAlpha(opacity)
-            context?.beginTransparencyLayer(auxiliaryInfo: nil)
+        LyricTransparency.draw(fade: window is FloatingPanel ? 1 : opacity) {
+            style.draw(line, font: layout.font, at: layout.origin, width: layout.width, progress: progress, rtl: rtl)
         }
-        defer { if opacity < 1 { context?.endTransparencyLayer() } }
-        style.draw(line, font: layout.font, at: layout.origin, width: layout.width, progress: progress, rtl: rtl)
     }
 }
 
@@ -205,7 +229,13 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         }
     }
 
-    // Only startup, a screen configuration change or an explicit reset can reposition the panel.
+    func centerHorizontally() {
+        guard let display = currentScreen else { return }
+        let center = NSPoint(x: display.frame.midX, y: frame.midY)
+        applyFrame(center: center, width: frame.width, height: frame.height)
+        prefs.set(NSStringFromPoint(center), forKey: "center")
+    }
+
     func restorePosition() {
         let saved = prefs.string(forKey: "center").map { NSPointFromString($0) }
         let display = NSScreen.screens.first { screen in saved.map { screen.frame.contains($0) } ?? false }
@@ -266,7 +296,7 @@ final class SizeControl: NSView, NSTextFieldDelegate {
         super.init(frame: NSRect(x: 0, y: 0, width: 322, height: 38))
         autoresizingMask = [.width]
         let label = NSTextField(labelWithString: title)
-        label.frame = NSRect(x: 0, y: 10, width: 34, height: 18)
+        label.frame = NSRect(x: 0, y: 10, width: 43, height: 18)
         addSubview(label)
         value.frame = NSRect(x: 229, y: 6, width: 56, height: 26)
         value.alignment = .center
@@ -285,7 +315,7 @@ final class SizeControl: NSView, NSTextFieldDelegate {
         suffix.textColor = .labelColor
         suffix.autoresizingMask = [.minXMargin]
         addSubview(suffix)
-        slider.frame = NSRect(x: 42, y: 8, width: 176, height: 22)
+        slider.frame = NSRect(x: 48, y: 8, width: 170, height: 22)
         slider.minValue = Double(range.lowerBound)
         slider.maxValue = Double(range.upperBound)
         slider.doubleValue = Double(current)

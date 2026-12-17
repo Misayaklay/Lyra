@@ -60,7 +60,7 @@ enum Monitor {
                     try? FileHandle.standardOutput.write(contentsOf: data)
                 }
                 if state.error == -1743 { return 5 }
-                return state.playing ? 0.55 : 1.0
+                return state.playing ? 0.8 : (state.song == nil ? 1.8 : 1.0)
             }
             Thread.sleep(forTimeInterval: delay)
         }

@@ -17,6 +17,39 @@ private final class TestLogin: LoginService {
     static func main() async throws {
         let args = CommandLine.arguments
         checkVolumeKeys()
+        let schedule = Timeline(rows: [Line(time: 2, text: "一"), Line(time: 4, text: "二", end: 6)])
+        precondition(schedule.nextChange(after: 0) == 2 && schedule.nextChange(after: 2) == 4)
+        precondition(schedule.nextChange(after: 5) == 6 && schedule.nextChange(after: 6) == nil)
+        precondition(Timeline("").nextChange(after: 0) == nil)
+        checkBrowser()
+        let demo = Song(title: "晴天", artist: "周杰伦", album: "叶惠美", duration: 269)
+        let wrong: PlatformLyrics.Object = ["title":"晴天", "singer":[["name":"周杰伦"]], "interval":290]
+        let good: PlatformLyrics.Object = ["song":"晴天", "singer":"周杰倫", "duration":269500]
+        precondition((try? PlatformLyrics.qq.best([wrong], song: demo)) == nil)
+        precondition((try? PlatformLyrics.kugou.best([good], song: demo)) != nil)
+        precondition((try? PlatformLyrics.validated("[00:01]暂无歌词")) == nil)
+        precondition(PlatformLyrics.qq.file(demo) != PlatformLyrics.kugou.file(demo))
+        precondition(PlatformLyrics.qq.file(demo) != Library.file(demo, local: false))
+        precondition(PanelLyrics.flags("lyrics-line-active", current:"", selected:false).active)
+        precondition(!PanelLyrics.flags("lyrics-line-inactive", current:"", selected:false).active)
+        precondition(!PanelLyrics.flags("playlist", current:"true", selected:true).lyrics)
+        var panelFollow = PanelFollow()
+        precondition(!panelFollow.receive("A", at: 1))
+        precondition(!panelFollow.receive(nil, at: 2) && panelFollow.line == "A")
+        precondition(panelFollow.receive(nil, at: 3) && panelFollow.line == nil)
+        precondition(!panelFollow.receive("B", at: 4) && panelFollow.line == "B")
+        precondition(!panelFollow.receive(nil, at: 5))
+        precondition(!panelFollow.receive(nil, at: 6) && panelFollow.line == nil)
+        print("OK: platform matching, cache isolation and lyric markers")
+        if args.contains("--platforms") {
+            for provider in [PlatformLyrics.qq, .kugou] {
+                let raw = try await provider.online(demo)
+                let count = Timeline(raw).lines.count
+                print(provider.rawValue, count)
+                precondition(count > 10)
+            }
+            return
+        }
         if args.contains("--netease") {
             let yellow = Song(title: "Yellow", artist: "Coldplay", album: "Parachutes", duration: 267)
             let raw = try await NetEaseLyrics.online(yellow)
@@ -125,6 +158,28 @@ private final class TestLogin: LoginService {
         precondition(routing.receive(net).player == .apple)
         precondition(routing.receive(Playback()).player == .netease)
         precondition(routing.receive(Playback(player: .netease)).song == nil)
+        let spotify = Player.external(id: "com.spotify.client", names: [])!
+        let qq = Player.external(id: "com.tencent.QQMusicMac", names: [])!
+        precondition(qq.rawValue == "QQ 音乐")
+        for name in ["酷狗音乐", "酷我音乐", "汽水音乐", "咪咕音乐", "TIDAL", "Amazon Music", "YouTube Music", "Deezer"] {
+            precondition(Player.external(id: "test.music", names: [name])?.rawValue == name)
+        }
+        precondition(Player.external(id: "com.apple.Safari", names: ["Safari"]) == nil)
+        precondition(Player.external(id: "com.microsoft.edgemac", names: ["Microsoft Edge"]) == nil)
+        let spotifyJSON = json.replacingOccurrences(of: NetEaseMedia.bundleID, with: spotify.bundle)
+        precondition(NetEaseMedia.decode(Data(spotifyJSON.utf8), player: qq) == nil)
+        let noTime = spotifyJSON.replacingOccurrences(of: "elapsedTimeMicros", with: "unknown")
+        precondition(NetEaseMedia.decode(Data(noTime.utf8), player: spotify) == nil)
+        var third = NetEaseMedia.decode(Data(spotifyJSON.utf8), player: spotify, now: 1002)!
+        precondition(CardPlayback(third).source.bundle == spotify.bundle && third.position == 25.5)
+        _ = routing.receive(apple)
+        _ = routing.receive(net)
+        precondition(routing.receive(third).player == spotify)
+        precondition(routing.receive(apple).player == spotify)
+        third.playing = false
+        precondition(routing.receive(third).player == .netease)
+        precondition(routing.receive(Playback(player: .netease)).player == .apple)
+        print("OK: music client matching, browser isolation, missing time and three-player switching")
         let result = #"{"result":{"songs":[{"id":10,"name":"晚风","artists":[{"name":"歌手"}],"duration":255000},{"id":11,"name":"晚风","artists":[{"name":"另一位"}],"duration":209000},{"id":12,"name":"晚风","artists":[{"name":"歌手"}],"duration":209100}]}}"#
         precondition(NetEaseLyrics.match(Data(result.utf8), song: net.song!) == 12)
         print("OK: NetEase routing, time units, speed, pause, seek, filtering and lyric matching")
@@ -405,7 +460,8 @@ private final class TestLogin: LoginService {
             precondition(player == .apple && song == track)
             commands.append(command)
         }
-        card.present(demo, near: NSEvent.mouseLocation)
+        let near = CommandLine.arguments.contains("--headphones") ? NSPoint(x: NSScreen.main!.visibleFrame.midX, y: NSScreen.main!.visibleFrame.maxY - 1) : NSEvent.mouseLocation
+        card.present(demo, near: near)
         defer { card.dismiss() }
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         let view = card.contentView!
@@ -455,9 +511,15 @@ private final class TestLogin: LoginService {
         card.command = { _, source, _ in calls.append(source) }
         let top = card.frame.maxY
         card.showSessions([still, music, still], fallback: demo)
-        precondition(card.rows.count == 2 && card.frame.maxY == top && card.frame.height == 204)
+        precondition(card.rows.count == 2 && card.frame.maxY == top && card.frame.height == 204 + SoundStrip.height)
         precondition(card.rows[0].state.source == .apple && card.rows[1].state.source == still.source)
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        let sound = view.subviews.compactMap{$0 as? SoundStrip}.first!
+        precondition(!sound.isHidden && sound.frame.minY == 204)
+        let deviceButtons = sound.subviews.compactMap { $0 as? NSButton }
+        precondition(deviceButtons.count == 1 && deviceButtons[0].title.hasPrefix(SystemSound.outputName))
+        precondition(!sound.subviews.contains { $0 is NSSlider })
+        print("OK: output name button without system volume controls")
         let musicBar = card.rows[0].volume
         let browserBar = card.rows[1].volume
         musicBar.slider.integerValue = 36
@@ -473,6 +535,58 @@ private final class TestLogin: LoginService {
         let listImage = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: listImage)
         try listImage.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/List.png"))
+        deviceButtons[0].performClick(nil)
+        precondition(sound.expanded && card.isVisible && sound.extra > 0 && card.frame.maxY == top && sound.frame.minY == 0 && card.rows.allSatisfy { $0.isHiddenOrHasHiddenAncestor })
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        let expanded = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: expanded)
+        try expanded.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Outputs.png"))
+        if CommandLine.arguments.contains("--headphones") {
+            final class TestRoute: NSObject {
+                @objc dynamic var deviceName = "AirPods"
+            }
+            let one = TestRoute(), two = TestRoute()
+            precondition(AccessoryAudio.uniqueRoute([one,two],named:"AirPods") == nil)
+            two.deviceName = "Speaker"
+            precondition(AccessoryAudio.uniqueRoute([two,one],named:"AirPods") === one)
+            let on:[UInt8] = [4,0,4,0,9,0,40,1,0,0,0]
+            precondition(Array(on.prefix(8)).withUnsafeBufferPointer(ConversationLink.parse) == true)
+            var invalid = Array(on.prefix(8))
+            invalid[7] = 3
+            precondition(invalid.withUnsafeBufferPointer(ConversationLink.parse) == nil)
+            var off = on
+            off[7] = 2
+            precondition(on.withUnsafeBufferPointer(ConversationLink.parse) == true)
+            precondition((on + off).withUnsafeBufferPointer(ConversationLink.parse) == false)
+            precondition(Array(on.dropLast()).withUnsafeBufferPointer(ConversationLink.parse) == nil)
+            func children(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(children) }
+            guard let headset = children(sound).compactMap({ $0 as? NSButton }).first(where: { $0.toolTip?.contains("耳机调节") == true }) else {
+                print("SKIP: no active Bluetooth headphones")
+                return
+            }
+            precondition(!children(sound).contains { $0.identifier?.rawValue == "sync" })
+            precondition(headset.tag == 0)
+            let labels = children(sound).compactMap { ($0 as? NSTextField)?.stringValue }
+            precondition(labels.contains("空间音频") && labels.contains("对话感知"))
+            print("Accessory:", AccessoryAudio.Snapshot.read(SystemSound.current))
+            func modes() -> [NSButton] { children(sound).compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue == "mode" } }
+            let state = HeadphoneControls.read(SystemSound.current)
+            precondition(modes().count == (state?.modes.count ?? 0))
+            headset.performClick(nil)
+            precondition(modes().isEmpty)
+            deviceButtons[0].performClick(nil)
+            deviceButtons[0].performClick(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            let controls = modes()
+            precondition(controls.contains { $0.tag == Int(state?.value ?? 0) && ($0.accessibilityLabel() ?? "").contains("已选") } || state?.value == 1 || state == nil)
+            print("OK: active headphones first, expanded on return, live modes",controls.count)
+            let capture = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: capture)
+            try capture.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Headphones.png"))
+            precondition(card.isVisible && !children(sound).contains { $0.identifier?.rawValue == "sync" })
+        }
+        deviceButtons[0].performClick(nil)
+        precondition(!sound.expanded && sound.extra == 0 && card.frame.height == 204 + SoundStrip.height)
         for row in card.rows {
             precondition(row.toggle.window === card && !row.toggle.isHiddenOrHasHiddenAncestor)
             row.toggle.performClick(nil)
@@ -482,7 +596,11 @@ private final class TestLogin: LoginService {
         card.showSessions([active, music], fallback: demo)
         precondition(card.rows.count == 2 && card.rows[1].state.playing)
         card.showSessions([music], fallback: demo)
-        precondition(card.rows.isEmpty && card.frame.height == 180 && card.frame.maxY == top)
+        precondition(card.rows.isEmpty && card.frame.height == 180 + SoundStrip.height && card.frame.maxY == top)
+        deviceButtons[0].performClick(nil)
+        precondition(sound.expanded && buttons[1].isHiddenOrHasHiddenAncestor && sound.frame.minY == 0)
+        deviceButtons[0].performClick(nil)
+        precondition(!sound.expanded && !buttons[1].isHiddenOrHasHiddenAncestor && card.frame.height == 180 + SoundStrip.height)
         print("OK: simultaneous media, stable rows, independent button targets and single-card recovery")
         card.update(CardPlayback(Playback()))
         precondition(!track.enabled && !buttons[1].isEnabled)
@@ -496,15 +614,18 @@ private final class TestLogin: LoginService {
     }
 
     @MainActor static func checkAppearance() throws {
-        let keys = ["lyricDimensionsCollapsed", LyricFonts.key,"fadeIn", "fadeOut", "settingsGesture", "gradientDirection", "textRGB", "textEffect", "gradientEndRGB", "size", "panelWidth", "panelHeight", "center"]
+        let keys = [LyricTransparency.key, "lyricSourcesCollapsed", "lyricDimensionsCollapsed", LyricFonts.key,"fadeIn", "fadeOut", "settingsGesture", "gradientDirection", "textRGB", "textEffect", "gradientEndRGB", "size", "panelWidth", "panelHeight", "center"]
         let original = keys.map { prefs.object(forKey: $0) }
         defer { for (key, value) in zip(keys, original) { prefs.set(value, forKey: key) } }
         for key in keys { prefs.removeObject(forKey: key) }
         prefs.set(30, forKey: "size")
         prefs.set(730, forKey: "panelWidth")
         let panel = FloatingPanel()
+        prefs.set(false, forKey: "lyricSourcesCollapsed")
+        prefs.set(false, forKey: "lyricDimensionsCollapsed")
+        var actions = [String]()
         let editor = AppearancePanel(overlay: panel, shortcut: "⌃⌥L",
-                                     settings: { NSMenu() }, shortcuts: { NSMenu() }, performAction: { _ in })
+                                     settings: { NSMenu() }, shortcuts: { NSMenu() }, performAction: { actions.append($0) })
         defer { editor.dismiss() }
         let screen = NSScreen.main!.visibleFrame
         editor.present(near: NSPoint(x: screen.midX, y: screen.maxY))
@@ -519,6 +640,10 @@ private final class TestLogin: LoginService {
         let shortcutButton = view.subviews.first { $0.identifier?.rawValue == "shortcuts" } as! NSButton
         let eye = view.subviews.first { $0.identifier?.rawValue == "visible" } as! NSButton
         precondition(shortcutButton.title.contains("快捷键") && shortcutButton.image != nil && shortcutButton.frame.maxX < eye.frame.minX)
+        editor.updateSources(player: "Apple Music", status: "歌词来自 Apple Music", hint: nil, enabled: ["online"])
+        let display = view.subviews.first { $0.identifier?.rawValue == "dimensions" } as! NSButton
+        precondition(view.subviews.compactMap { $0 as? SizeControl }.allSatisfy(\.isHidden) && editor.frame.height == 412)
+        display.performClick(nil)
         try capture("Appearance")
         editor.appearance = NSAppearance(named: .aqua)
         try capture("AppearanceLight")
@@ -529,7 +654,7 @@ private final class TestLogin: LoginService {
         func target(_ x: CGFloat, _ y: CGFloat) -> NSView? {
             view.hitTest(view.convert(NSPoint(x: x, y: y), to: view.superview))
         }
-        for (x, y) in [(36, 541), (178, 477), (8, 262), (34, 220)] {
+        for (x, y) in [(36, 613), (178, 549), (8, 262), (34, 220)] {
             precondition(target(CGFloat(x), CGFloat(y)) === view, "Expected drag area at \(x), \(y)")
         }
         for control in (view.subviews + rows.flatMap { $0.subviews }).compactMap({ $0 as? NSControl }) {
@@ -547,6 +672,14 @@ private final class TestLogin: LoginService {
             if let command { input.doCommand(by: command) }
             else { editor.makeFirstResponder(nil) }
         }
+        precondition(LyricTransparency.alpha == 1)
+        edit(5, "35", nil)
+        precondition(LyricTransparency.alpha == 0.65 && fields[5].stringValue == "35")
+        try capture("Transparency")
+        edit(5, "200", nil)
+        precondition(LyricTransparency.alpha == 0)
+        edit(5, "0", nil)
+        precondition(LyricTransparency.alpha == 1)
         edit(0, "３１", #selector(NSResponder.insertNewline(_:)))
         precondition(lyricSize == 31)
         edit(1, "733", nil)
@@ -568,21 +701,56 @@ private final class TestLogin: LoginService {
             let button = buttons.first { $0.identifier?.rawValue == key }!
             _ = button.sendAction(button.action, to: button.target)
         }
+        let centerButton = buttons.first { $0.identifier?.rawValue == "horizontalCenter" }!
+        let gear = buttons.first { $0.identifier?.rawValue == "settings" }!
+        for shortcut in ["⌘L","⌃⌥⇧⌘空格","","⌃⌥L"] {
+            editor.updateVisibility(shortcut: shortcut)
+            precondition(centerButton.frame.minX > shortcutButton.frame.maxX && centerButton.frame.maxX < eye.frame.minX)
+            precondition(eye.frame.maxX < gear.frame.minX && centerButton.frame.midY == eye.frame.midY)
+        }
+        let centerAnchor = editor.convertToScreen(centerButton.frame)
+        panel.setFrameOrigin(NSPoint(x: screen.midX - panel.frame.width / 2 + 43, y: screen.midY - 72))
+        let beforeCenter = panel.frame
+        click("horizontalCenter")
+        let centered = panel.frame
+        precondition(abs(centered.midX - NSScreen.main!.frame.midX) <= 0.5)
+        precondition(centered.minY == beforeCenter.minY && centered.size == beforeCenter.size)
+        precondition(FloatingPanel().frame == centered && editor.isVisible && !panel.isVisible)
+        click("horizontalCenter")
+        precondition(panel.frame == centered)
+        print("OK: horizontal centering, preserved Y, size, hidden state and relaunch")
         let full = editor.frame
         let before = fields.map { $0.stringValue }
         let anchor = editor.convertToScreen(shortcutButton.frame)
         click("dimensions")
-        precondition(editor.isVisible && rows.count == 5 && rows.allSatisfy(\.isHidden))
-        precondition(editor.frame.height == full.height - 190 && editor.frame.maxY == full.maxY)
+        precondition(editor.isVisible && rows.count == 6 && rows.allSatisfy(\.isHidden))
+        precondition(editor.frame.height == full.height - 228 && editor.frame.maxY == full.maxY)
         precondition(editor.convertToScreen(shortcutButton.frame) == anchor)
-        precondition(prefs.bool(forKey:"lyricDimensionsCollapsed"))
+        click("sources")
+        let optionKeys = ["platformOnline", "panelLyrics", "neteaseOnline", "online"]
+        editor.updateSources(player: "Apple Music", status: "歌词来自 Apple Music", hint: nil, enabled: Set(optionKeys))
+        let toggles = view.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSButton }.filter { optionKeys.contains($0.identifier?.rawValue ?? "") }
+        precondition(toggles.count == 4 && editor.frame.height == full.height - 228 + 136)
+        precondition(editor.convertToScreen(shortcutButton.frame) == anchor)
+        precondition(editor.convertToScreen(centerButton.frame) == centerAnchor)
+        precondition(target(centerButton.frame.midX, centerButton.frame.midY) === centerButton)
+        try capture("SourcesExpanded")
+        for toggle in toggles where toggle.isEnabled {
+            let rect = toggle.convert(toggle.bounds, to: view)
+            precondition(target(rect.midX, rect.midY) === toggle && toggle.state == .on)
+            toggle.performClick(nil)
+            precondition(actions.last == toggle.identifier?.rawValue && editor.isVisible)
+        }
+        click("sources")
+        precondition(toggles.allSatisfy { $0.isHiddenOrHasHiddenAncestor })
+        print("OK: first-level lyric source controls, toggles stay open and fold independently")
         try capture("AppearanceCollapsed")
         let reopened = AppearancePanel(overlay: panel, shortcut: "⌃⌥L", settings: {NSMenu()}, shortcuts: {NSMenu()}, performAction: {_ in})
         precondition(reopened.frame.height == editor.frame.height)
         click("dimensions")
         precondition(editor.frame == full && rows.allSatisfy { !$0.isHidden })
-        precondition(fields.map { $0.stringValue } == before && !prefs.bool(forKey:"lyricDimensionsCollapsed"))
-        print("OK: fold and reopen five rows, preserve top edge, state and values")
+        precondition(fields.map { $0.stringValue } == before)
+        print("OK: fold and reopen six rows, preserve top edge, state and values")
         for (name, rgb) in LyricStyle.presets {
             let button = buttons.first { $0.toolTip == name }!
             button.performClick(nil)
@@ -672,7 +840,29 @@ private final class TestLogin: LoginService {
         print("OK: independent endpoints, Command-right-click, fade and seek")
         prefs.set(SettingsGesture.optionShift.rawValue, forKey: "settingsGesture")
         precondition(SettingsGesture.current.matches([.option,.shift]) && !SettingsGesture.current.matches(.command))
-        precondition(!SettingsGesture.disabled.matches([]))
+        let masks = SettingsGesture.allCases.map { $0.modifiers }
+        precondition(Set(masks.map { $0.rawValue }).count == 16 && SettingsGesture.presets == [.control, .command, .disabled])
+        let recorder = ShortcutEditor(shortcut: nil)
+        @MainActor func gestureEvent(_ flags: NSEvent.ModifierFlags) {
+            recorder.sendEvent(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: recorder.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: UInt16(kVK_Control))!)
+        }
+        gestureEvent(.control)
+        precondition(recorder.gesture == .control)
+        gestureEvent([.control,.shift])
+        gestureEvent(.control)
+        gestureEvent([])
+        recorder.record(.standard)
+        precondition(recorder.gesture == .controlShift && recorder.gesture?.label == "⌃⇧ + 右键")
+        gestureEvent(.option)
+        precondition(recorder.gesture == .option)
+        recorder.close()
+        for gesture in SettingsGesture.allCases {
+            precondition(masks.filter { gesture.matches($0) }.count == (gesture == .disabled ? 0 : 1))
+            precondition(!gesture.matches([]))
+        }
+        print("OK: exact right-click gesture matching and disabled entry")
         edit(3, "400", nil)
         edit(4, "200", nil)
         lyrics.transition(to: "自定义", progress: 0, now: 3)
@@ -783,6 +973,46 @@ private final class TestLogin: LoginService {
         mixer.set(music,98)
         precondition(send(0x0a00,.control) && mixer.level(music) == 100)
         print("OK: volume routing, conflicts, defaults reload, repeat, key-up, mute, clamp and pass-through")
+    }
+
+    static func checkBrowser() {
+        let edge = "com.microsoft.edgemac"
+        let other = ["bundleIdentifier":AppVolumes.music]
+        let video: [String:Any] = ["bundleIdentifier":edge,"title":"晚风","playing":false]
+        let item = CardPlayback(video)!
+        precondition(BrowserMedia.titleMatches("(2) 晚风_哔哩哔哩", "晚风"))
+        precondition(!BrowserMedia.titleMatches("晚风续集","晚风"))
+        precondition(BrowserMedia.routes(for:edge,scripts:false,allowPanel:false) == [.page,.existingPanel])
+        precondition(BrowserMedia.routes(for:edge,scripts:true,allowPanel:false) == [.page,.existingPanel,.script])
+        precondition(BrowserMedia.routes(for:edge,scripts:true,allowPanel:true) == [.page,.existingPanel,.script,.openPanel])
+        precondition(BrowserMedia.routes(for:"com.apple.Safari",scripts:true,allowPanel:true) == [.page,.script])
+        precondition(BrowserMedia.mediaToolbar("控制你的音乐、视频等内容"))
+        precondition(BrowserMedia.mediaToolbar("Control your music, videos, and more"))
+        precondition(!BrowserMedia.mediaToolbar("播放列表"))
+        precondition(BrowserMedia.sessionPanel("com.apple.Music",title:"视频",playing:true) != nil)
+        precondition(BrowserMedia.sessionPanel(edge,title:"",playing:true) != nil)
+        precondition(BrowserMedia.button("播放 (k)", playing:false))
+        precondition(BrowserMedia.button("Pause (k)", playing:true))
+        precondition(!BrowserMedia.button("播放列表", playing:false))
+        precondition(BrowserMedia.target([item,item], source:nil, song:nil) == nil)
+        var calls = 0
+        func route(_ app: String, _ source: CardSource?, _ song: Song?) -> String? {
+            precondition(app == edge && (source == nil || source == item.source && song == item.song))
+            calls += 1
+            return nil
+        }
+        if NetEaseMedia.executable != nil {
+            precondition(PlayerBridge.sendShortcut(.toggle, app:edge, current:{other}, execute:{_,_ in fatalError()}, browser:route) == nil)
+            precondition(calls == 1)
+        }
+        calls = 0
+        precondition(PlayerBridge.send(.toggle, to:item.source, song:item.song!, current:{other}, execute:{_,_ in fatalError()}, browser:route) == nil)
+        precondition(PlayerBridge.send(.next, to:item.source, song:item.song!, current:{other}, execute:{_,_ in fatalError()}, browser:route) != nil)
+        precondition(PlayerBridge.send(.toggle, to:item.source, song:item.song!, current:{video}, execute:{_,args in
+            precondition(args == ["toggle-play-pause"]); return Data()
+        }, browser:route) == nil)
+        precondition(calls == 1)
+        print("OK: browser fallback, precise controls, no global misrouting, lyric wake schedule")
     }
 
     @MainActor static func checkVolumeBurst() {
@@ -899,11 +1129,35 @@ private final class TestLogin: LoginService {
             timeout.invalidate()
         }
         edit { w in
+            @MainActor func modifiers(_ flags: NSEvent.ModifierFlags) {
+                let event = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: w.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                    isARepeat: false, keyCode: UInt16(kVK_Control))!
+                w.sendEvent(event)
+            }
+            @MainActor func shows(_ text: String) -> Bool {
+                w.contentView!.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == text }
+            }
+            modifiers(.control)
+            precondition(shows("⌃"))
+            modifiers([.control,.option])
+            precondition(shows("⌃⌥"))
+            modifiers(.control)
+            precondition(shows("⌃"))
+            modifiers([])
+            precondition(shows("请按下新的组合键"))
             press(w, kVK_ANSI_J, "j")
+            precondition(shows("J"))
             let buttons = w.contentView!.subviews.compactMap { $0 as? NSButton }
             precondition(!buttons.first { $0.title == "保存" }!.isEnabled)
             press(w, kVK_ANSI_J, "j", flags)
+            modifiers(.command)
+            modifiers([])
+            precondition(shows(chosen.label))
             precondition(buttons.first { $0.title == "保存" }!.isEnabled)
+            modifiers(.option)
+            precondition(shows("⌥") && !buttons.first { $0.title == "保存" }!.isEnabled)
+            print("OK: live modifier preview, invalid key display, release retention and re-recording")
             press(w, kVK_Escape, "")
         }
         precondition(shortcut!.current == previous)
@@ -932,6 +1186,17 @@ private final class TestLogin: LoginService {
         precondition(SetEventParameter(event, EventParamName(kEventParamDirectObject),
                                       EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id) == noErr)
         precondition(SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr && opened)
+        var lock: Shortcut? = Shortcut(defaults: defaults, custom: Shortcut.lockBinding) {}
+        let lockCombo = KeyCombo(code: UInt32(kVK_ANSI_U), flags: chosen.flags, name: "U")
+        precondition(lock!.current == nil && lock!.save(lockCombo))
+        precondition(!lock!.save(chosen) && !lock!.save(secondKey) && lock!.current == lockCombo)
+        lock = nil
+        lock = Shortcut(defaults: defaults, custom: Shortcut.lockBinding) {}
+        precondition(lock!.current == lockCombo)
+        lock!.clearOptionalKey()
+        precondition(lock!.current == nil && defaults.data(forKey: "lockShortcut") == nil)
+        precondition(second!.current == secondKey && shortcut!.current == chosen)
+        print("OK: optional lyric lock shortcut, conflicts, reload and clear")
         second!.clearOptionalKey()
         precondition(second!.current == nil && defaults.data(forKey: "settingsShortcut") == nil)
         print("OK: independent global hotkeys, conflicts, dispatch, persistence and removal")

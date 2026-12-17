@@ -1,30 +1,64 @@
 import AppKit
 
-enum Player: String, Codable {
-    case apple = "Apple Music"
-    case netease = "网易云音乐"
+struct Player: Hashable, Codable {
+    let bundle: String
+    let rawValue: String
+    static let apple = Player(bundle: "com.apple.Music", rawValue: "Apple Music")
+    static let netease = Player(bundle: NetEaseMedia.bundleID, rawValue: "网易云音乐")
+
+    // Store and standalone builds may have different IDs. Match exact application
+    // names, never song titles, and query only the actual running bundle.
+    private static let names = [
+        "qq音乐": "QQ 音乐", "qqmusic": "QQ 音乐", "酷狗音乐": "酷狗音乐",
+        "kugoumusic": "酷狗音乐", "kugou": "酷狗音乐", "酷我音乐": "酷我音乐",
+        "kuwomusic": "酷我音乐", "汽水音乐": "汽水音乐", "汽水": "汽水音乐", "qishuimusic": "汽水音乐", "sodamusic": "汽水音乐",
+        "咪咕音乐": "咪咕音乐", "migumusic": "咪咕音乐", "千千音乐": "千千音乐",
+        "spotify": "Spotify", "tidal": "TIDAL", "deezer": "Deezer",
+        "amazonmusic": "Amazon Music", "youtubemusic": "YouTube Music",
+        "qobuz": "Qobuz", "foobar2000": "foobar2000", "vox": "VOX",
+        "落雪音乐助手": "落雪音乐助手", "lxmusic": "落雪音乐助手",
+        "yesplaymusic": "YesPlayMusic", "audirvānastudio": "Audirvāna Studio"
+    ]
+    static func external(id: String, names candidates: [String]) -> Player? {
+        guard !id.isEmpty, id != apple.bundle else { return nil }
+        switch id.lowercased() {
+        case netease.bundle.lowercased(): return .netease
+        case "com.spotify.client": return Player(bundle: id, rawValue: "Spotify")
+        case "com.tencent.qqmusicmac": return Player(bundle: id, rawValue: "QQ 音乐")
+        default:
+            for candidate in candidates {
+                let key = candidate.lowercased().filter { !$0.isWhitespace && $0 != "-" }
+                if let name = names[key] { return Player(bundle: id, rawValue: name) }
+            }
+            return nil
+        }
+    }
 }
 
-// Only a playback start or a track change takes priority over an already playing source.
 struct PlaybackRouter {
     private var latest: [Player: Playback] = [:]
+    private var recent: [Player] = []
     private var selected: Player = .apple
 
     mutating func receive(_ state: Playback) -> Playback {
         let player = state.player
         let previous = latest[player]
         latest[player] = state
-        let other: Player = player == .apple ? .netease : .apple
-        if state.song != nil && state.playing &&
-            (previous?.playing != true || previous?.song != state.song) {
+        if state.song == nil {
+            recent.removeAll { $0 == player }
+            if player != .apple { latest[player] = nil }
+        } else if state.playing && (previous?.playing != true || previous?.song != state.song) {
+            recent.removeAll { $0 == player }
+            recent.insert(player, at: 0)
             selected = player
-        } else if latest[selected]?.playing != true {
-            if latest[other]?.playing == true { selected = other }
-            else if state.playing && state.song != nil { selected = player }
-            else if latest[selected]?.song == nil {
-                if state.song != nil { selected = player }
-                else if latest[other]?.song != nil { selected = other }
-                else { selected = .apple }
+        } else if !recent.contains(player) {
+            recent.append(player)
+        }
+        if latest[selected]?.playing != true {
+            if let active = recent.first(where: { latest[$0]?.playing == true }) {
+                selected = active
+            } else if latest[selected]?.song == nil {
+                selected = recent.first ?? .apple
             }
         }
         return latest[selected] ?? Playback()
@@ -49,14 +83,15 @@ enum NetEaseMedia {
         let durationMicros: Double?
     }
 
-    static func decode(_ data: Data, now: Double = Date().timeIntervalSince1970) -> Playback? {
+    static func decode(_ data: Data, player: Player = .netease, now: Double = Date().timeIntervalSince1970) -> Playback? {
         guard let snapshots = try? JSONDecoder().decode([Snapshot].self, from: data) else { return nil }
         let tracks = snapshots.filter {
-            ($0.bundleIdentifier == bundleID || $0.parentApplicationBundleIdentifier == bundleID)
-            && !($0.title ?? "").isEmpty
+            ($0.bundleIdentifier == player.bundle || $0.parentApplicationBundleIdentifier == player.bundle)
+            && !($0.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && ($0.elapsedTimeMicros != nil || $0.elapsedTimeNowMicros != nil)
         }
         guard let track = tracks.first(where: { $0.playing == true }) ?? tracks.first,
-              let name = track.title, track.elapsedTimeMicros != nil || track.elapsedTimeNowMicros != nil else { return nil }
+              let name = track.title else { return nil }
         let duration = (track.durationMicros ?? 0) / 1e6
         let rate = track.playbackRate ?? 1
         let playing = track.playing ?? (rate > 0)
@@ -72,14 +107,14 @@ enum NetEaseMedia {
         let song = Song(title: name.trimmingCharacters(in: .whitespacesAndNewlines),
                         artist: track.artist ?? "", album: track.album ?? "", duration: duration)
         return Playback(song: song, position: duration > 0 ? min(duration, position) : position,
-                        playing: playing, player: .netease, speed: speed)
+                        playing: playing, player: player, speed: speed)
     }
 
-    static func read() -> Playback? {
+    static func read(_ player: Player = .netease) -> Playback? {
         guard let executable else { return nil }
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["get", "--bundle-id=" + bundleID, "--no-artwork", "--micros", "--now"]
+        process.arguments = ["get", "--bundle-id=" + player.bundle, "--no-artwork", "--micros", "--now"]
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
@@ -89,47 +124,77 @@ enum NetEaseMedia {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { return nil }
-        return decode(data)
+        return decode(data, player: player)
     }
 }
 
-final class NetEaseReader {
+final class MusicSessionReader {
     private var timer: Timer?
-    private var inFlight = false
-    private var misses = 0
-    private var hadSong = false
+    private var misses: [Player: Int] = [:]
+    private var pending: Set<Player> = []
     var update: ((Playback) -> Void)?
 
+    private var observers: [NSObjectProtocol] = []
+    private var players: Set<Player> = []
+    private var idleUntil: [Player: Date] = [:]
+
     func start() {
-        guard timer == nil, NetEaseMedia.executable != nil else { return }
-        let timer = Timer(timeInterval: 0.85, repeats: true) { [weak self] _ in self?.poll() }
-        timer.tolerance = 0.1
-        self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        guard observers.isEmpty, NetEaseMedia.executable != nil else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(center.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshApps()
+            })
+        }
+        refreshApps()
+    }
+    func stop() {
+        for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        observers.removeAll()
+        timer?.invalidate()
+        timer = nil
+        players.removeAll()
+    }
+    private func refreshApps() {
+        let found = Set(NSWorkspace.shared.runningApplications.compactMap { app -> Player? in
+            guard !app.isTerminated, let id = app.bundleIdentifier, app.activationPolicy == .regular else { return nil }
+            return Player.external(id: id, names: [app.localizedName, app.bundleURL?.deletingPathExtension().lastPathComponent].compactMap { $0 })
+        })
+        guard found != players else { return }
+        players = found
+        idleUntil = idleUntil.filter { found.contains($0.key) }
+        if found.isEmpty {
+            timer?.invalidate()
+            timer = nil
+        } else if timer == nil {
+            let timer = Timer(timeInterval: 0.85, repeats: true) { [weak self] _ in self?.poll() }
+            timer.tolerance = 0.1
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
         poll()
     }
-    func stop() { timer?.invalidate(); timer = nil }
     private func poll() {
-        guard !inFlight else { return }
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: NetEaseMedia.bundleID).isEmpty else {
-            if hadSong { update?(Playback(player: .netease)); hadSong = false }
-            return
+        for player in Set(misses.keys).subtracting(players) {
+            misses[player] = nil
+            update?(Playback(player: player))
         }
-        inFlight = true
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let state = NetEaseMedia.read()
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.timer != nil else { return }
-                self.inFlight = false
-                if let state {
-                    self.misses = 0
-                    self.hadSong = true
-                    self.update?(state)
-                } else if self.hadSong {
-                    self.misses += 1
-                    if self.misses >= 3 {
-                        self.hadSong = false
-                        self.update?(Playback(player: .netease))
+        for player in players where (idleUntil[player] ?? .distantPast) <= Date() && pending.insert(player).inserted {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let state = NetEaseMedia.read(player)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.pending.remove(player)
+                    guard self.players.contains(player) else { return }
+                    self.idleUntil[player] = state == nil && self.misses[player] == nil ? Date().addingTimeInterval(2.3) : nil
+                    if let state {
+                        self.misses[player] = 0
+                        self.update?(state)
+                    } else if let count = self.misses[player] {
+                        if count >= 2 {
+                            self.misses[player] = nil
+                            self.update?(Playback(player: player))
+                        } else { self.misses[player] = count + 1 }
                     }
                 }
             }
