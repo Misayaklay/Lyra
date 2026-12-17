@@ -28,7 +28,7 @@ private final class StylePreview: NSView {
         let colors = darkInk ? [0xE2E9F6, 0xF9E7E1] : [0x252A40, 0x37293F]
         NSGradient(colors: colors.map { LyricStyle(rgb: $0).color })?.draw(in: path, angle: -12)
         let font = LyricFonts.font(22)
-        let sample = "Lyra · 晚风穿过半开的窗"
+        let sample = "Lyra · 故事的小黄花"
         let size = (sample as NSString).size(withAttributes: [.font: font])
         style.draw(sample, font: font, at: NSPoint(x: round(bounds.midX - size.width / 2),
                    y: round(bounds.midY - size.height / 2)), width: size.width, progress: 0.55)

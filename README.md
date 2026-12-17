@@ -12,7 +12,9 @@ Floating lyrics for macOS · Apple Music & NetEase Cloud Music · Menu bar playb
 
 **macOS 14+ · Apple 芯片与 Intel 通用版 · MIT 开源**　[查看 1.16.8 更新记录](CHANGELOG.md)
 
-<img src="Preview.png" width="800" alt="Mac 悬浮歌词效果，透明背景上显示当前一句歌词">
+<img src="Preview.png" width="800" alt="Mac 悬浮歌词预览，周杰伦《晴天》里的「故事的小黄花」">
+
+歌词示例选自周杰伦《晴天》 · 故事的小黄花
 
 ## 快速上手
 

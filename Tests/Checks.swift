@@ -324,12 +324,12 @@ private final class TestLogin: LoginService {
             precondition(reply.song?.title == "风" && reply.song?.duration == 210.5 && reply.playing && reply.position == 3.75)
             print("AppleScript compiled, player response decoded")
             let overlay = Overlay(frame: NSRect(origin: .zero, size: FloatingPanel.defaultCanvas))
-            overlay.display("晚风穿过半开的窗")
+            overlay.display("故事的小黄花")
             precondition(overlay.textLayout().font.pointSize == 28)
             let short = overlay.textLayout()
             precondition(abs(short.origin.x + short.width / 2 - overlay.bounds.midX) < 1)
             let scrolling = Overlay(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-            let long = "晚风吹过漫长的夏夜，灯光慢慢落进海面"
+            let long = "故事的小黄花 · 故事的小黄花 · 故事的小黄花"
             let control = SizeControl { panel.lyrics.needsDisplay = true }
             let slider = control.subviews.compactMap { $0 as? NSSlider }.first!
             for size in [14, 64, 28] {
@@ -396,7 +396,7 @@ private final class TestLogin: LoginService {
         precondition(AudioTargets.belongs("com.microsoft.edgemac.helper", to: "com.microsoft.edgemac"))
         precondition(!AudioTargets.belongs("com.apple.Music", to: "com.microsoft.edgemac"))
         let card = NowPlayingPanel()
-        let song = Song(title: "晚风", artist: "Lyra", album: "播放预览", duration: 214)
+        let song = Song(title: "晴天", artist: "周杰伦", album: "叶惠美", duration: 269)
         let demo = Playback(song: song, position: 59, playing: true, speed: 0)
         let icon = try Data(contentsOf: URL(fileURLWithPath: "Lyra.icns"))
         card.loadCover = { _,_ in icon }
@@ -414,15 +414,15 @@ private final class TestLogin: LoginService {
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Card.png"))
         let buttons = view.subviews.compactMap { $0 as? NSButton }.sorted { $0.tag < $1.tag }
         let labels = view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
-        precondition(labels.contains("00:59") && labels.contains("−02:35"))
+        precondition(labels.contains("00:59") && labels.contains("−03:30"))
         for button in buttons.prefix(3) { _ = button.sendAction(button.action, to: button.target) }
         let track = view.subviews.compactMap { $0 as? ProgressTrack }.first!
         track.drag?(0.25, false)
         precondition(commands == [.previous,.toggle,.next])
         track.drag?(0.5, true)
-        precondition(commands.last == .seek(107))
+        precondition(commands.last == .seek(134.5))
         let video: [String: Any] = ["parentApplicationBundleIdentifier":"com.microsoft.edgemac",
-            "bundleIdentifier":"com.example.helper", "title":"海边的日落", "contentItemIdentifier":"one",
+            "bundleIdentifier":"com.example.helper", "title":"故事的小黄花 · 晴天", "contentItemIdentifier":"one",
             "playing":true, "playbackRate":1.5, "elapsedTimeMicros":10_000_000,
             "timestampEpochMicros":1_000_000_000, "durationMicros":5_000_000_000]
         let active = CardPlayback(video, now: 1002)!
@@ -600,7 +600,7 @@ private final class TestLogin: LoginService {
                                    bytesPerRow: 0, bitsPerPixel: 0)!
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        let sample = "晚风穿过半开的窗"
+        let sample = "故事的小黄花"
         let font = NSFont.systemFont(ofSize: 44, weight: .semibold)
         let width = (sample as NSString).size(withAttributes: [.font: font]).width
         for (i, effect) in LyricEffect.allCases.enumerated() {
