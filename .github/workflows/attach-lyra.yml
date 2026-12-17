@@ -26,8 +26,8 @@ jobs:
           assert len(release['assets']) == 4
           for a in release['assets']:
               name = a['name']
-              assert a['state'] == 'uploaded' and old + name in body
-              body = body.replace(old + name, a['browser_download_url'])
+              assert a['state'] == 'uploaded' and old + name + ')' in body
+              body = body.replace(old + name + ')', a['browser_download_url'] + ')')
               print(name, a['download_count'], a['digest'])
           with open('notes.md','w') as f:
               f.write(body)
