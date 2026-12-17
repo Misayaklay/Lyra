@@ -1,0 +1,30 @@
+name: Publish verified Lyra 1.21.7 for macOS
+on:
+  push:
+    branches: [release-assets-v1.21.7]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify packages and publish native release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release217
+          name=Lyra-1.21.7-macOS-universal
+          cat dmg.a? > "$name.dmg"
+          cat zip.a? > "$name.zip"
+          sha256sum -c "$name.dmg.sha256"
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$name.zip"
+          files=("$name.dmg" "$name.zip" "$name.dmg.sha256" SHA256SUMS.txt)
+          gh release create v1.21.7 "${files[@]}" --draft --target 1011658ce95434d37ec5bf5bdea7b366d11e62e5 --title 'Lyra 1.21.7 · Mac 悬浮歌词、锁定后右键设置与渐变箭头修复' --notes-file notes.md
+          gh release download v1.21.7 --dir verify
+          for file in "${files[@]}"; do cmp "$file" "verify/$file"; done
+          gh release edit v1.21.7 --draft=false --latest
