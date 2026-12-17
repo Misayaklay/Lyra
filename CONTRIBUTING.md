@@ -50,7 +50,17 @@ open dist/Lyra.app
 1. 核对 Info.plist 版本与构建号，更新 CHANGELOG.md，完成离线测试和界面测试。
 2. 执行 `./package.sh`。脚本构建通用应用、进行临时签名、核对架构和压缩包，生成 `dist/Lyra-<版本>-macOS-universal.zip` 和 `dist/SHA256SUMS.txt`，再调用 `./make-dmg.sh` 创建包含应用和 /Applications 快捷方式的 DMG 及同名 .sha256 文件。
 3. 在 dist 中运行 `shasum -a 256 -c SHA256SUMS.txt`。另用 `shasum -a 256 -c Lyra-<版本>-macOS-universal.dmg.sha256` 校验 DMG（请替换版本号）。挂载映像或解压 ZIP 至空目录，确认签名、启动、快捷键以及两种播放器的行为。发布说明应注明测试环境、签名状态和未验证项目。
-4. 将版本标签指向对应提交，在同一 GitHub Release 中提供 DMG、ZIP 和对应校验文件的下载链接。勿提交本机偏好、缓存、原始歌词或个人日志。
+4. 将版本标签指向对应提交，将 DMG、ZIP、同名的 .dmg.sha256 和 SHA256SUMS.txt 上传到同一 GitHub Release 的 Assets。核对四个附件的 SHA-256，再将发布说明和 README 的下载链接改为对应的 `releases/download/<标签>/<文件名>` 地址。同步更新 README 两枚徽章的标签与完整文件名。勿提交本机偏好、缓存、原始歌词或个人日志。
+
+### 查看下载次数
+
+首页徽章按版本分别显示 DMG 和 ZIP 的下载次数，可能有缓存。打开 [GitHub 最新发布数据](https://api.github.com/repos/Misayaklay/Lyra/releases/latest)，在 `assets` 中按文件名查看 `download_count`。安装包合计只加 DMG 和 ZIP，排除校验文件。重复下载也会计数，无法据此确定独立用户数或安装量。v1.16.2 迁移前及旧直链的下载不在统计内。
+
+已安装 GitHub CLI 时，可按版本汇总所有正式版安装包的下载次数。
+
+```sh
+gh api --paginate 'repos/Misayaklay/Lyra/releases?per_page=100' --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, ([.assets[] | select(.name | endswith(".dmg") or endswith(".zip")) | .download_count] | add // 0)] | @tsv'
+```
 
 ## 提交反馈与变更
 
