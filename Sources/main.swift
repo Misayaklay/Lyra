@@ -451,10 +451,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func shortcutsMenu() -> NSMenu {
-        var active = Set<String>()
-        if #available(macOS 14.2, *) {
-            active = AudioTargets.activeApps(NowPlayingPanel.runningIDs())
-        }
+        let running = NowPlayingPanel.runningIDs()
+        var audio = AudioTargets.Snapshot()
+        if #available(macOS 14.2, *) { audio = AudioTargets.snapshot(running) }
+        var active = audio.playing
         if playback.song != nil {
             active.insert(CardPlayback(playback).source.bundle)
         }
@@ -475,7 +475,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         if let volumeKeys {
             keys.addItem(.separator())
-            _ = volumeKeys.menu(active: active, into: keys)
+            _ = volumeKeys.menu(active: active, registered: audio.registered, running: Set(running), into: keys)
         }
         return keys
     }

@@ -37,7 +37,14 @@ enum AudioTargets {
 
     @available(macOS 14.2, *)
     private static func audioBundle(for process: AudioObjectID) -> String? {
-        guard let id = string(process, kAudioProcessPropertyBundleID) else { return nil }
+        let id = string(process, kAudioProcessPropertyBundleID) ?? ""
+        if id.isEmpty {
+            var pid: pid_t = 0
+            guard property(process, kAudioProcessPropertyPID, &pid, 4), pid > 1,
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular
+            else { return nil }
+            return app.bundleIdentifier
+        }
         return audioBundle(id) {
             var pid: pid_t = 0
             guard property(process, kAudioProcessPropertyPID, &pid, 4), pid > 0,
@@ -56,18 +63,33 @@ enum AudioTargets {
         guard AudioObjectGetPropertyData(UInt32(kAudioObjectSystemObject), &address, 0, nil, &bytes, &ids) == noErr else { return [] }
         return Array(ids.prefix(Int(bytes)/4))
     }
-    @available(macOS 14.2, *)
-    static func activeApps(_ running: [String]) -> Set<String> {
-        var active = Set<String>()
-        for process in processIDs() {
-            var output: UInt32 = 0
-            guard property(process,kAudioProcessPropertyIsRunningOutput,&output,4), output != 0,
-                  let id = audioBundle(for: process),
-                  let app = running.first(where: { belongs(id,to:$0) }) else { continue }
-            active.insert(app)
-        }
-        return active
+    struct Snapshot {
+        var registered = Set<String>()
+        var playing = Set<String>()
     }
+
+    // Snapshot only when the menu opens. A short utterance may already be over.
+    @available(macOS 14.2, *)
+    static func snapshot(_ running: [String]) -> Snapshot {
+        var result = Snapshot()
+        let known = Set(running)
+        for process in processIDs() {
+            guard let id = audioBundle(for: process),
+                  let app = known.contains(id) ? id : running.first(where: { belongs(id, to: $0) }) else { continue }
+            result.registered.insert(app)
+            if isOutputRunning(process) { result.playing.insert(app) }
+        }
+        return result
+    }
+    @available(macOS 14.2, *)
+    static func activeApps(_ running: [String]) -> Set<String> { snapshot(running).playing }
+
+    @available(macOS 14.2, *)
+    static func isOutputRunning(_ process: AudioObjectID) -> Bool {
+        var output: UInt32 = 0
+        return property(process, kAudioProcessPropertyIsRunningOutput, &output, 4) && output != 0
+    }
+
     @available(macOS 14.2, *)
     static func processes(_ app: String) -> [AudioObjectID] {
         processIDs().filter { belongs(audioBundle(for: $0) ?? "", to: app) }.sorted()
@@ -79,6 +101,7 @@ private final class VolumeRoute {
     let ids: [AudioObjectID]
     let output: String
     let gain: OpaquePointer
+    var waitingSince: TimeInterval?
     private var tap: AudioObjectID = 0
     private var aggregate: AudioObjectID = 0
     private var proc: AudioDeviceIOProcID?
@@ -150,10 +173,6 @@ private final class Mixer {
             routes[app] = nil
             guard let route = VolumeRoute(ids, output, level: level), route.start() else { return false }
             routes[app] = route
-            AppVolumes.queue.asyncAfter(deadline: .now()+2) { [weak route] in
-                guard let route, self.routes[app] === route, FCGainStatus(route.gain) != 1 else { return }
-                self.stop(app, failed: true)
-            }
         }
         levels[app] = level
         if watch == nil {
@@ -176,7 +195,15 @@ private final class Mixer {
             let ids = AudioTargets.processes(app)
             if ids.isEmpty || route.output != AudioTargets.output() || FCGainStatus(route.gain) < 0 {
                 stop(app, failed: FCGainStatus(route.gain) < 0)
-            } else if route.ids != ids {
+            } else if route.ids == ids {
+                // A silent app can have a valid tap with no buffers yet.
+                if FCGainStatus(route.gain) == 0 && ids.contains(where: AudioTargets.isOutputRunning) {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if let start = route.waitingSince {
+                        if now - start >= 2 { stop(app, failed: true) }
+                    } else { route.waitingSince = now }
+                } else { route.waitingSince = nil }
+            } else {
                 AppVolumes.queue.async {
                     guard self.levels[app] == level else { return }
                     if !self.apply(app, level, rescan: true) { self.stop(app, failed: true) }

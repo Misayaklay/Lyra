@@ -11,7 +11,7 @@ cd Lyra
 open dist/Lyra.app
 ```
 
-如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.21.8`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
+如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.21.9`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
 
 ## 代码结构
 
@@ -52,17 +52,14 @@ open dist/Lyra.app
 1. 核对 Info.plist 版本与构建号，更新 CHANGELOG.md，完成离线测试和界面测试。
 2. 执行 `./package.sh`。脚本单独构建 `.build/public/Lyra.app`，使用 `sign-build.sh` 固定的官方发布证书签名、核对架构和压缩包，生成 `dist/Lyra-<版本>-macOS-universal.zip` 和 `dist/SHA256SUMS.txt`，再调用 `./make-dmg.sh` 创建包含应用和 /Applications 快捷方式的 DMG 及同名 .sha256 文件。
 3. 在 dist 中运行 `shasum -a 256 -c SHA256SUMS.txt`。另用 `shasum -a 256 -c Lyra-<版本>-macOS-universal.dmg.sha256` 校验 DMG（请替换版本号）。挂载映像或解压 ZIP 至空目录，确认签名、启动、快捷键以及两种播放器的行为。发布说明应注明测试环境、签名状态和未验证项目。
-4. 将版本标签指向对应提交，将 DMG、ZIP、同名的 .dmg.sha256 和 SHA256SUMS.txt 上传到同一 GitHub Release 的 Assets。核对四个附件的 SHA-256，再将发布说明和 README 的下载链接改为对应的 `releases/download/<标签>/<文件名>` 地址。同步更新 README 两枚徽章的标签与完整文件名。勿提交本机偏好、缓存、原始歌词或个人日志。
+4. 将 DMG、ZIP 和两个校验文件上传到同一个 Release 草稿，标签指向对应源码提交。用 `gh api repos/Misayaklay/Lyra/releases/<发布ID>` 读取草稿元数据。在安装包目录把 JSON 通过管道传给 `python3 ../scripts/verify-release.py v1.21.9`。四个附件的名称、上传状态、字节数和 SHA-256 均匹配后再发布。缺失摘要时停止发布。不要下载附件做自动校验。
+5. 同步更新两个 README 的下载链接、版本号和两枚下载徽章。勿提交本机偏好、缓存、原始歌词或个人日志。
 
 ### 查看下载次数
 
-首页徽章按版本分别显示 DMG 和 ZIP 的下载次数，可能有缓存。打开 [GitHub 最新发布数据](https://api.github.com/repos/Misayaklay/Lyra/releases/latest)，在 `assets` 中按文件名查看 `download_count`。安装包合计只加 DMG 和 ZIP，排除校验文件。重复下载也会计数，无法据此确定独立用户数或安装量。改用 GitHub Release 附件之前的旧直链下载不在统计内。
+运行 `python3 scripts/downloads.py`。脚本分页读取 [GitHub Release 元数据](https://api.github.com/repos/Misayaklay/Lyra/releases)，只统计正式版中与版本号匹配的 Mac 通用版 DMG 和 ZIP，跳过源码、校验文件和没有安装包的旧版本。首页徽章可能有缓存。
 
-已安装 GitHub CLI 时，可按版本汇总所有正式版安装包的下载次数。
-
-```sh
-gh api --paginate 'repos/Misayaklay/Lyra/releases?per_page=100' --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, ([.assets[] | select(.name | endswith(".dmg") or endswith(".zip")) | .download_count] | add // 0)] | @tsv'
-```
+从 1.21.9 起，发布流程不再回下载附件。旧版计数可能包含发布验证请求，保留原始数值。GitHub 的 `download_count` 不提供逐次访问者身份，无法可靠扣除重复下载和爬虫。克隆、网页访问和安装包下载请分开看。旧直链下载不在统计内。
 
 ## 提交反馈与变更
 

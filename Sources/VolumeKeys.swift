@@ -287,81 +287,93 @@ final class VolumeKeys: NSObject {
         if updated.bind(app,number) { save(updated) }
     }
 
-    func menu(active: Set<String>, into menu: NSMenu = NSMenu()) -> NSMenu {
+    func menu(active: Set<String>, registered: Set<String> = [], running: Set<String> = [], into menu: NSMenu = NSMenu()) -> NSMenu {
         updateTap()
         if live && !routing.bindings.isEmpty && tap == nil {
             add(menu,"媒体键未生效 · 打开辅助功能…") { [weak self] in self?.permission() }
         }
         let saved = Set(routing.bindings.keys).union(defaults.stringArray(forKey:Self.custom) ?? [])
-        let apps = active.union(saved).subtracting(["", "local.fuci.lyrics"])
+        let apps = active.union(saved).union(registered).union(running).subtracting(["", "local.fuci.lyrics"])
         if apps.isEmpty {
-            add(menu,"暂无绑定 · 播放音乐或视频后再打开")
+            add(menu,"暂无绑定 · 打开应用后再试")
             return menu
         }
         let names = Dictionary(uniqueKeysWithValues: apps.map { ($0,name($0)) })
-        let ordered = apps.sorted { a,b in
-            if active.contains(a) != active.contains(b) { return active.contains(a) }
-            return names[a]!.localizedStandardCompare(names[b]!) == .orderedAscending
-        }
-        var section: Bool?
-        for app in ordered {
-            let live = active.contains(app)
-            if section != live {
-                if section != nil { menu.addItem(.separator()) }
-                add(menu, live ? "当前音频应用" : "已保存")
-                section = live
+        let groups = [("当前音频应用", active), ("已保存", saved), ("其他音频应用", registered),
+                      ("其他运行中的应用", running)]
+        var remaining = apps
+        for (title, candidates) in groups {
+            let ids = remaining.intersection(candidates)
+            guard !ids.isEmpty else { continue }
+            if remaining != apps { menu.addItem(.separator()) }
+            remaining.subtract(ids)
+            let destination: NSMenu
+            if title == "其他运行中的应用" {
+                let more = add(menu,title)
+                more.isEnabled = true
+                destination = NSMenu()
+                more.submenu = destination
+            } else {
+                add(menu,title)
+                destination = menu
             }
-            let current = routing.bindings[app]
-            let label = current.map { "    " + VolumeRouting.label($0) } ?? ""
-            let row = add(menu,names[app]! + label)
-            row.isEnabled = true
-            let sub = NSMenu()
-            row.submenu = sub
-            if current == nil, let free = routing.next {
-                add(sub,"绑定 " + VolumeRouting.label(free)) { [weak self] in self?.assign(free,to:app) }
-            }
-            add(sub,"支持播放 / 暂停、上一首、下一首和音量键")
-            add(sub,"绑定后会占用 ⌃ + 数字，请避开桌面快捷键")
-            let group = add(sub,current == nil ? "选择编号" : "更改编号")
-            let choices = NumberChoices(labels: VolumeRouting.numbers.map(String.init),trackingMode: .selectOne,
-                                        target: nil,action: nil)
-            choices.frame = NSRect(x: 0,y: 0,width: 310,height: 32)
-            choices.target = choices
-            choices.action = #selector(NumberChoices.choose)
-            choices.setAccessibilityLabel(group.title)
-            for (i,number) in VolumeRouting.numbers.enumerated() {
-                choices.setWidth(28,forSegment:i)
-                if let taken = routing.bindings.first(where: { $0.key != app && $0.value == number }) {
-                    choices.setEnabled(false,forSegment:i)
-                    choices.setToolTip(names[taken.key],forSegment:i)
-                }
-                if current == number { choices.selectedSegment = i }
-            }
-            choices.onChoose = { [weak self,weak sub] n in
-                sub?.cancelTracking()
-                self?.assign(n,to:app)
-            }
-            group.isEnabled = true
-            group.view = choices
-            if current != nil {
-                add(sub,"解除编号绑定") { [weak self] in self?.assign(nil,to:app) }
-            }
-            sub.addItem(.separator())
-            add(sub,"普通快捷键 · 无需辅助功能")
-            for key in PlayerKey.allCases {
-                if key == .up { sub.addItem(.separator()) }
-                let label = shortcuts[app]?[key]?.current?.label ?? (defaults.data(forKey: preference(app,key)) == nil ? "未设置" : "已占用")
-                add(sub,key.label + "    " + label + "…") { [weak self] in
-                    guard let self else { return }
-                    self.shortcut(app,key).edit()
-                    let ids = self.shortcuts.keys.filter { id in
-                        PlayerKey.allCases.contains { self.defaults.data(forKey:self.preference(id,$0)) != nil }
-                    }
-                    self.defaults.set(Array(ids),forKey:Self.custom)
-                }
+            for app in ids.sorted(by: { names[$0]!.localizedStandardCompare(names[$1]!) == .orderedAscending }) {
+                appendBinding(app, names: names, to: destination)
             }
         }
         return menu
+    }
+
+    private func appendBinding(_ app: String, names: [String:String], to menu: NSMenu) {
+        let current = routing.bindings[app]
+        let label = current.map { "    " + VolumeRouting.label($0) } ?? ""
+        let row = add(menu,names[app]! + label)
+        row.isEnabled = true
+        let sub = NSMenu()
+        row.submenu = sub
+        if current == nil, let free = routing.next {
+            add(sub,"绑定 " + VolumeRouting.label(free)) { [weak self] in self?.assign(free,to:app) }
+        }
+        add(sub,"音量键可独立调节，播放与切歌需应用支持")
+        add(sub,"绑定后会占用 ⌃ + 数字，请避开桌面快捷键")
+        let group = add(sub,current == nil ? "选择编号" : "更改编号")
+        let choices = NumberChoices(labels: VolumeRouting.numbers.map(String.init),trackingMode: .selectOne,
+                                    target: nil,action: nil)
+        choices.frame = NSRect(x: 0,y: 0,width: 310,height: 32)
+        choices.target = choices
+        choices.action = #selector(NumberChoices.choose)
+        choices.setAccessibilityLabel(group.title)
+        for (i,number) in VolumeRouting.numbers.enumerated() {
+            choices.setWidth(28,forSegment:i)
+            if let taken = routing.bindings.first(where: { $0.key != app && $0.value == number }) {
+                choices.setEnabled(false,forSegment:i)
+                choices.setToolTip(names[taken.key],forSegment:i)
+            }
+            if current == number { choices.selectedSegment = i }
+        }
+        choices.onChoose = { [weak self,weak sub] n in
+            sub?.cancelTracking()
+            self?.assign(n,to:app)
+        }
+        group.isEnabled = true
+        group.view = choices
+        if current != nil {
+            add(sub,"解除编号绑定") { [weak self] in self?.assign(nil,to:app) }
+        }
+        sub.addItem(.separator())
+        add(sub,"普通快捷键 · 无需辅助功能")
+        for key in PlayerKey.allCases {
+            if key == .up { sub.addItem(.separator()) }
+            let label = shortcuts[app]?[key]?.current?.label ?? (defaults.data(forKey: preference(app,key)) == nil ? "未设置" : "已占用")
+            add(sub,key.label + "    " + label + "…") { [weak self] in
+                guard let self else { return }
+                self.shortcut(app,key).edit()
+                let ids = self.shortcuts.keys.filter { id in
+                    PlayerKey.allCases.contains { self.defaults.data(forKey:self.preference(id,$0)) != nil }
+                }
+                self.defaults.set(Array(ids),forKey:Self.custom)
+            }
+        }
     }
 }
 

@@ -1,0 +1,41 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title">
+<title id="title">Lyra · 故事的小黄花 — 周杰伦《晴天》</title>
+<defs>
+ <linearGradient id="sky" x2="0" y2="1">
+  <stop stop-color="#121933"/><stop offset=".52" stop-color="#424c82"/><stop offset=".8" stop-color="#a4839c"/><stop offset="1" stop-color="#efbb97"/>
+ </linearGradient>
+ <radialGradient id="glow"><stop stop-color="#ffe7c0" stop-opacity=".47"/><stop offset="1" stop-color="#f9bd9d" stop-opacity="0"/></radialGradient>
+ <linearGradient id="ink"><stop stop-color="#fff"/><stop offset="1" stop-color="#ffe6aa"/></linearGradient>
+ <clipPath id="frame"><rect width="1200" height="360" rx="28"/></clipPath>
+ <g id="flower">
+  <path d="M0 0 Q-10 34 8 85 M-2 41 Q-26 35 -26 15 Q-10 24 -2 41 M1 59 Q1 36 22 32 Q19 50 1 59" stroke="#151c39" stroke-width="2" fill="#151c39"/>
+  <path fill="#f3bd58" d="M0 0Q-16 0 -12 -7Q-8 -10 -3 -5Q-9 -16 -2 -17Q3 -18 3 -8Q11 -20 14 -12Q16 -8 8 -4Q20 -4 15 2Q10 7 3 3Q1 12 -5 9Q-9 5 0 0"/>
+  <circle cy="-3" r="4" fill="#ffea9d"/>
+ </g>
+</defs>
+<g clip-path="url(#frame)">
+ <rect width="1200" height="360" fill="url(#sky)"/>
+ <circle cx="932" cy="170" r="280" fill="url(#glow)"/>
+ <circle cx="932" cy="170" r="37" fill="#ffedcc"/>
+ <g fill="#ffefd6">
+  <circle cx="168" cy="79" r="2"/><circle cx="219" cy="114" r="1.5"/><circle cx="226" cy="153" r="1.7"/><circle cx="260" cy="173" r="1.5"/><circle cx="252" cy="132" r="1.5"/>
+  <path d="M168 79 L219 114 226 153 260 173 252 132 219 114" fill="none" stroke="#fff" opacity=".23"/>
+  <path d="M168 68L170 77L179 79L170 81L168 90L166 81L157 79L166 77Z"/>
+  <path stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".55" d="M56 172h.1 M99 44h.1 M316 74h.1 M405 103h.1 M585 47h.1 M711 72h.1 M824 116h.1 M909 63h.1 M1090 90h.1 M1017 125h.1 M1150 155h.1 M360 186h.1"/>
+ </g>
+ <path fill="#57547a" d="M0 183L130 210 217 194 313 222 408 214 553 250 640 239 729 246 828 219 877 228 982 199 1040 211 1200 155V360H0Z"/>
+ <path fill="#313960" d="M0 160Q164 249 292 234T599 277Q751 272 891 241T1200 198V360H0Z"/>
+ <path fill="#1e2549" d="M0 210Q213 289 388 273T762 302Q997 223 1200 235V360H0Z"/>
+ <path fill="#131b36" d="M0 273Q182 259 445 324T929 298Q1040 263 1200 260V360H0Z"/>
+ <g>
+  <use xlink:href="#flower" x="85" y="252"/><use xlink:href="#flower" transform="translate(134 276) scale(.65)"/><use xlink:href="#flower" transform="translate(50 280) scale(.53)"/>
+  <use xlink:href="#flower" transform="translate(1051 270) scale(.82)"/><use xlink:href="#flower" transform="translate(1087 247) rotate(13)"/><use xlink:href="#flower" transform="translate(1135 273) scale(.5)"/>
+ </g>
+ <g text-anchor="middle" fill="white" font-family="system-ui, sans-serif">
+  <text x="600" y="94" font-size="17" font-weight="600" letter-spacing="7" opacity=".82">LYRA</text>
+  <text x="602" y="176" font-size="58" font-weight="650" letter-spacing="5" fill="#151e40" opacity=".35">故事的小黄花</text>
+  <text x="602" y="173" font-size="58" font-weight="650" letter-spacing="5" fill="url(#ink)">故事的小黄花</text>
+  <text x="600" y="222" font-size="19" letter-spacing="3">周杰伦 · 晴天</text>
+ </g>
+</g>
+</svg>

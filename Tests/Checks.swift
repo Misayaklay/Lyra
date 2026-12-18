@@ -104,6 +104,29 @@ private final class TestLogin: LoginService {
             print("OK: drag lock, custom right click, line change, unlock and empty overlay")
             return
         }
+        if args.count == 3, args[1] == "--check-audio-app", #available(macOS 14.2, *) {
+            _ = NSApplication.shared
+            NSApp.setActivationPolicy(.accessory)
+            let id = args[2]
+            let running = NowPlayingPanel.runningIDs()
+            let snapshot = AudioTargets.snapshot(running)
+            let suite = "lyra.check." + UUID().uuidString
+            let isolated = UserDefaults(suiteName: suite)!
+            defer { isolated.removePersistentDomain(forName: suite) }
+            let keys = VolumeKeys(defaults: isolated, live: false)
+            let menu = keys.menu(active: snapshot.playing, registered: snapshot.registered, running: Set(running))
+            let title = CardSource.system(bundle: id, item: "").name
+            let other = menu.item(withTitle: "其他运行中的应用")?.submenu
+            let row = menu.item(withTitle: title) ?? other?.item(withTitle: title)
+            let button = row!.submenu!.item(withTitle: "绑定 ⌃1 + 媒体键")!
+            precondition(NSApp.sendAction(button.action!, to: button.target, from: button))
+            let restored = VolumeKeys(defaults: isolated, live: false)
+            let saved = restored.menu(active: [], registered: [id], running: [id])
+            precondition(saved.items.filter { $0.title.hasPrefix(title) && $0.title.contains("⌃1") }.count == 1)
+            print("OK:", title, "active:", snapshot.playing.contains(id), "registered:", snapshot.registered.contains(id),
+                  "objects:", AudioTargets.processes(id).count, "isolated bind and reload")
+            return
+        }
         if args.contains("--live-safari"), #available(macOS 14.2, *) {
             _ = NSApplication.shared
             let safari = "com.apple.Safari"
@@ -1109,6 +1132,13 @@ private final class TestLogin: LoginService {
         print("OK: system-defined volume event round trip without posting a real key")
         let volumeKeys = VolumeKeys(defaults:defaults,live:false)
         precondition(volumeKeys.menu(active:[]).items.count == 1)
+        let discovery = volumeKeys.menu(active: [AppVolumes.music], registered: [AppVolumes.music, "example.short"],
+                                        running: ["example.short", "example.quiet", "local.fuci.lyrics"])
+        precondition(discovery.items.filter { $0.title == "Apple Music" }.count == 1)
+        precondition(discovery.item(withTitle: "example.short")?.submenu != nil)
+        let other = discovery.item(withTitle: "其他运行中的应用")!.submenu!
+        precondition(other.items.map(\.title) == ["example.quiet"])
+        precondition(other.items.first?.submenu?.item(withTitle: "绑定 ⌃1 + 媒体键") != nil)
         let menu = volumeKeys.menu(active:[AppVolumes.music])
         let music = menu.item(withTitle:"Apple Music")!.submenu!
         precondition((music.item(withTitle:"选择编号")!.view as! NSSegmentedControl).segmentCount == 10 && music.item(withTitle:"绑定 ⌃1 + 媒体键") != nil)
