@@ -11,7 +11,7 @@ cd Lyra
 open dist/Lyra.app
 ```
 
-如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.21.7`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
+如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.21.8`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
 
 ## 代码结构
 
@@ -47,7 +47,7 @@ open dist/Lyra.app
 
 ## 打包
 
-应用与菜单栏图标共用 `Sources/LyraMark.swift` 的矢量路径。修改图标后运行 `./generate-icon.sh` 重新生成 `Lyra.icns` 和首页预览 `Lyra.png`。保留 `local.fuci.lyrics` 应用标识可沿用旧版设置。
+菜单栏图标由 `Sources/LyraMark.swift` 的 `menuIcon()` 绘制。保留 `isTemplate = true`，并检查浅色、深色菜单栏及选中状态。只修改菜单栏时，重新构建应用即可。应用图标源文件位于 `Design/MacStudy/Day.png` 和 `Night.png`，修改后运行 `./generate-icon.sh` 重新生成 `Lyra.icns`、`LyraDark.icns` 和首页预览 `Lyra.png`。保留 `local.fuci.lyrics` 应用标识可沿用旧版设置。
 
 1. 核对 Info.plist 版本与构建号，更新 CHANGELOG.md，完成离线测试和界面测试。
 2. 执行 `./package.sh`。脚本单独构建 `.build/public/Lyra.app`，使用 `sign-build.sh` 固定的官方发布证书签名、核对架构和压缩包，生成 `dist/Lyra-<版本>-macOS-universal.zip` 和 `dist/SHA256SUMS.txt`，再调用 `./make-dmg.sh` 创建包含应用和 /Applications 快捷方式的 DMG 及同名 .sha256 文件。
@@ -56,7 +56,7 @@ open dist/Lyra.app
 
 ### 查看下载次数
 
-首页徽章按版本分别显示 DMG 和 ZIP 的下载次数，可能有缓存。打开 [GitHub 最新发布数据](https://api.github.com/repos/Misayaklay/Lyra/releases/latest)，在 `assets` 中按文件名查看 `download_count`。安装包合计只加 DMG 和 ZIP，排除校验文件。重复下载也会计数，无法据此确定独立用户数或安装量。v1.21.7 迁移前及旧直链的下载不在统计内。
+首页徽章按版本分别显示 DMG 和 ZIP 的下载次数，可能有缓存。打开 [GitHub 最新发布数据](https://api.github.com/repos/Misayaklay/Lyra/releases/latest)，在 `assets` 中按文件名查看 `download_count`。安装包合计只加 DMG 和 ZIP，排除校验文件。重复下载也会计数，无法据此确定独立用户数或安装量。改用 GitHub Release 附件之前的旧直链下载不在统计内。
 
 已安装 GitHub CLI 时，可按版本汇总所有正式版安装包的下载次数。
 

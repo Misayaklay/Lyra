@@ -62,9 +62,9 @@ final class App: NSObject, NSApplicationDelegate {
         panel = FloatingPanel()
         panel.lyrics.options = { [weak self] in self?.openAppearance(at: NSEvent.mouseLocation) }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        iconObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self] app, _ in
-            guard let button = self?.status.button else { return }
-            LyraMark.apply(to: button, appearance: app.effectiveAppearance)
+        status.button?.image = LyraMark.menuIcon()
+        iconObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { app, _ in
+            if let icon = LyraMark.icon(for: app.effectiveAppearance) { app.applicationIconImage = icon }
         }
         shortcut = Shortcut { [weak self] in self?.toggleVisibility() }
         settingsKey = Shortcut(forSettings: true) { [weak self] in
