@@ -1,0 +1,30 @@
+name: Publish verified Lyra 1.21.8 for macOS
+on:
+  push:
+    branches: [release-assets-v1.21.8]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify packages and publish native release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release218
+          name=Lyra-1.21.8-macOS-universal
+          cat dmg.a? > "$name.dmg"
+          cat zip.a? > "$name.zip"
+          sha256sum -c "$name.dmg.sha256"
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$name.zip"
+          files=("$name.dmg" "$name.zip" "$name.dmg.sha256" SHA256SUMS.txt)
+          gh release create v1.21.8 "${files[@]}" --draft --target d1989f57fd82a1b54cb726c34b50a61fea2d61f2 --title 'Lyra 1.21.8 · Mac 悬浮歌词、单色菜单栏图标' --notes-file notes.md
+          gh release download v1.21.8 --dir verify
+          for file in "${files[@]}"; do cmp "$file" "verify/$file"; done
+          gh release edit v1.21.8 --draft=false --latest
