@@ -1,0 +1,34 @@
+name: Publish Lyra 1.21.9 for macOS
+on:
+  push:
+    branches: [release-assets-v1.21.9]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify local files and GitHub asset metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release219
+          name=Lyra-1.21.9-macOS-universal
+          tag=v1.21.9
+          cat dmg.a? > "$name.dmg"
+          cat zip.a? > "$name.zip"
+          sha256sum -c "$name.dmg.sha256"
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$name.zip"
+          files=("$name.dmg" "$name.zip" "$name.dmg.sha256" SHA256SUMS.txt)
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "${files[@]}" --draft --target f6451dccad6d0aafff6d35feccac4d32a5f8e273 --title 'Lyra 1.21.9 · Mac 悬浮歌词与短音频应用快捷键' --notes-file notes.md
+          fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == "v1.21.9" and .draft and .target_commitish == "f6451dccad6d0aafff6d35feccac4d32a5f8e273") | .id')
+          test -n "$id"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" | python3 ../scripts/verify-release.py "$tag"
+          gh release edit "$tag" --draft=false --latest
