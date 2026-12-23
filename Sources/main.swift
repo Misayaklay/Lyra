@@ -10,8 +10,9 @@ if CommandLine.arguments.dropFirst().first == "--transport" {
 prefs.register(defaults: ["size": 28])
 
 final class App: NSObject, NSApplicationDelegate {
+    private var screenObserver: NSObjectProtocol?
     private var iconObservation: NSKeyValueObservation?
-    private var status: NSStatusItem!
+    private var status: NSStatusItem?
     private var panel: FloatingPanel!
     private let nowPlaying = NowPlayingPanel()
     private var appearance: AppearancePanel?
@@ -61,11 +62,13 @@ final class App: NSObject, NSApplicationDelegate {
         ConversationLink.shared.start()
         panel = FloatingPanel()
         panel.lyrics.options = { [weak self] in self?.openAppearance(at: NSEvent.mouseLocation) }
+        #if !MISAYA
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = LyraMark.menuIcon()
+        status?.button?.image = LyraMark.menuIcon()
         iconObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { app, _ in
             if let icon = LyraMark.icon(for: app.effectiveAppearance) { app.applicationIconImage = icon }
         }
+        #endif
         shortcut = Shortcut { [weak self] in self?.toggleVisibility() }
         settingsKey = Shortcut(forSettings: true) { [weak self] in
             guard NSApp.modalWindow == nil else { return }
@@ -75,7 +78,7 @@ final class App: NSObject, NSApplicationDelegate {
             self?.performAction("locked")
         }
         volumeKeys = VolumeKeys()
-        status.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
+        status?.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
         nowPlaying.musicFallback = { [weak self] in self?.playback ?? Playback() }
         nowPlaying.command = { [weak self] command, player, song in
             PlayerBridge.queue.async {
@@ -86,10 +89,10 @@ final class App: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        status.button?.target = self
-        status.button?.action = #selector(statusClick(_:))
-        status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+        status?.button?.target = self
+        status?.button?.action = #selector(statusClick(_:))
+        status?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                 object: nil, queue: .main) { [weak self] _ in self?.panel.restorePosition() }
         panel.orderFrontRegardless()
         reader.update = { [weak self] state in self?.receive(state) }
@@ -104,6 +107,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+        timer?.invalidate()
+        panel?.orderOut(nil)
         ConversationLink.shared.stop()
         shortcut = nil
         settingsKey = nil
@@ -138,7 +145,7 @@ final class App: NSObject, NSApplicationDelegate {
         source = ""
         guard let song = playback.song else {
             switch playback.error {
-            case -1743, -1744: note = "请在「隐私与安全性 → 自动化」中允许 Lyra 访问「音乐」"
+            case -1743, -1744: note = "请在「隐私与安全性 → 自动化」中允许 \(productName) 访问「音乐」"
             case nil, -1728, -600: note = "请在支持的音乐播放器中播放歌曲"
             case let code?: note = "暂时无法读取「音乐」(\(code))，正在重试"
             }
@@ -290,7 +297,7 @@ final class App: NSObject, NSApplicationDelegate {
         if prefs.object(forKey: "online") == nil && !asking && playback.playing {
             asking = true
             let alert = NSAlert()
-            alert.messageText = "允许 Lyra 在线匹配歌词吗？"
+            alert.messageText = "允许 \(productName) 在线匹配歌词吗？"
             alert.informativeText = "网易云、QQ 音乐和酷狗曲目会向各自平台查询歌词。没有播放器同步歌词或本地歌词时，将把歌名和歌手发送给 LRCLIB。可随时在菜单里更改。"
             alert.addButton(withTitle: "在线匹配")
             alert.addButton(withTitle: "只用本地")
@@ -435,7 +442,7 @@ final class App: NSObject, NSApplicationDelegate {
         item("恢复默认字体、颜色与特效", "resetStyle")
         item(loginItem.title, "login", checked: loginItem.checked)
         menu.addItem(.separator())
-        item("退出 Lyra", "quit")
+        item("退出 " + productName, "quit")
         return menu
     }
 
@@ -501,7 +508,7 @@ final class App: NSObject, NSApplicationDelegate {
         case "shortcut":
             shortcut?.edit()
             appearance?.updateVisibility(shortcut: shortcut?.label ?? "")
-            status.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
+            status?.button?.toolTip = "Lyra · 左键播放控制，右键歌词设置 · 显示或隐藏歌词 " + (shortcut?.label ?? "")
             return
         case "center":
             prefs.removeObject(forKey: "center")
@@ -570,8 +577,45 @@ final class App: NSObject, NSApplicationDelegate {
     }
 }
 
+#if MISAYA
+// Keep the standalone app and Misaya on the same playback, panel and key paths.
+extension App {
+    var lyraState: LyraState {
+        LyraState(visible: panel.isVisible, locked: prefs.bool(forKey: "locked"),
+                  track: playback.song?.title, toggle: shortcut?.label, lock: lockKey?.label,
+                  editor: settingsKey?.label)
+    }
+
+    func closeLyraPanels() {
+        appearance?.dismiss()
+        if nowPlaying.isVisible { nowPlaying.dismiss() }
+    }
+
+    func runLyra(_ action: LyraAction, near point: NSPoint) {
+        switch action {
+        case .playback, .sound:
+            closeLyraPanels()
+            nowPlaying.settings = { [weak self] in self?.openAppearance(at: point) }
+            nowPlaying.present(playback, near: point)
+            if action == .sound { nowPlaying.showOutputDevices() }
+        case .appearance: openAppearance(at: point)
+        case .toggle: toggleVisibility()
+        case .lock: performAction("locked")
+        case .center: panel.centerHorizontally()
+        case .shortcuts: shortcutsMenu().popUp(positioning: nil, at: point, in: nil)
+        case .match: performAction("refresh")
+        case .importLyrics: importLyrics()
+        }
+    }
+}
+#endif
+
 let app = NSApplication.shared
+#if MISAYA
+let delegate = MisayaHost()
+#else
 let delegate = App()
+#endif
 app.setActivationPolicy(.accessory)
 app.delegate = delegate
 app.run()

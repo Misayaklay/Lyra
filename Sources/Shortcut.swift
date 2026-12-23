@@ -19,6 +19,17 @@ struct KeyCombo: Codable, Equatable {
         return prefix
     }
 
+    #if MISAYA
+    var cocoaFlags: UInt {
+        var value: NSEvent.ModifierFlags = []
+        if flags & UInt32(controlKey) != 0 { value.insert(.control) }
+        if flags & UInt32(optionKey) != 0 { value.insert(.option) }
+        if flags & UInt32(shiftKey) != 0 { value.insert(.shift) }
+        if flags & UInt32(cmdKey) != 0 { value.insert(.command) }
+        return value.rawValue
+    }
+    #endif
+
     var valid: Bool {
         guard code < 128, !name.isEmpty, code != UInt32(kVK_Escape) else { return false }
         let allowed = UInt32(controlKey | optionKey | cmdKey | shiftKey)
@@ -335,6 +346,13 @@ final class ShortcutEditor: NSPanel {
             hint.stringValue = "该编号已用于分应用媒体键，请换一组。"
             return
         }
+        #if MISAYA
+        if LumaUsesKey(Int32(pending.code), pending.cocoaFlags) {
+            hint.textColor = .systemRed
+            hint.stringValue = "该组合键已用于 Luma 屏幕或键盘背光。"
+            return
+        }
+        #endif
         if shortcut?.save(pending) == true {
             NSApp.stopModal(withCode: .OK)
         } else {

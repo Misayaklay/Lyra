@@ -1,6 +1,8 @@
 import AppKit
 import ServiceManagement
 
+let productName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Lyra"
+
 protocol LoginService {
     var status: SMAppService.Status { get }
     func register() throws
@@ -41,14 +43,14 @@ struct LoginItem {
             switch try toggle() {
             case .updated: return
             case .needsApproval:
-                alert.messageText = "需要允许 Lyra 在登录时启动"
-                alert.informativeText = "请在系统设置的「登录项」中允许 Lyra。"
+                alert.messageText = "需要允许 \(productName) 在登录时启动"
+                alert.informativeText = "请在系统设置的「登录项」中允许 \(productName)。"
             case .unavailable:
                 alert.messageText = "登录项状态未更新"
-                alert.informativeText = "请在系统设置中检查 Lyra 的登录项。"
+                alert.informativeText = "请在系统设置中检查 \(productName) 的登录项。"
             }
         } catch {
-            alert.messageText = "无法更改 Lyra 的登录项"
+            alert.messageText = "无法更改 \(productName) 的登录项"
             alert.informativeText = error.localizedDescription
         }
         alert.addButton(withTitle: "打开登录项设置")

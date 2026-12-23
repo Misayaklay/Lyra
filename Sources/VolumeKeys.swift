@@ -273,7 +273,7 @@ final class VolumeKeys: NSObject {
     private func permission() {
         let alert = NSAlert()
         alert.messageText = "启用组合媒体键"
-        alert.informativeText = "请在「辅助功能」中允许 Lyra。授权前媒体键仍由系统处理。按住 Control 和绑定的数字，再按播放、切歌或音量键。已绑定的 Control + 数字会被占用。Lyra 不记录输入。也可直接使用普通快捷键。"
+        alert.informativeText = "请在「辅助功能」中允许 \(productName)。授权前媒体键仍由系统处理。按住 Control 和绑定的数字，再按播放、切歌或音量键。已绑定的 Control + 数字会被占用。\(productName) 不记录输入。也可直接使用普通快捷键。"
         alert.addButton(withTitle: "打开辅助功能")
         alert.addButton(withTitle: "稍后")
         NSApp.activate(ignoringOtherApps: true)

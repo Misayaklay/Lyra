@@ -80,7 +80,7 @@ enum BrowserMedia {
     }
 
     private static func pressButton(_ id: String, _ title: String, _ playing: Bool) -> String? {
-        guard AXIsProcessTrusted() else { return "请允许 Lyra 使用辅助功能" }
+        guard AXIsProcessTrusted() else { return "请允许 \(productName) 使用辅助功能" }
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return "浏览器未运行" }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.12)

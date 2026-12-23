@@ -129,6 +129,7 @@ final class SoundStrip: NSView {
         expanded.toggle()
         refresh(force: true)
     }
+    func expand() { if !expanded { toggle() } }
     func collapse() { if expanded { toggle() } }
 
     func refresh(force: Bool = false) {

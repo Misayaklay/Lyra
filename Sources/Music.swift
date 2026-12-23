@@ -83,18 +83,9 @@ final class MusicReader {
             return
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            var buffer = Data()
-            while true {
-                let data = pipe.fileHandleForReading.availableData
-                if data.isEmpty { break }
-                buffer.append(data)
-                while let newline = buffer.firstIndex(of: 10) {
-                    if let state = try? JSONDecoder().decode(Playback.self, from: buffer[..<newline]) {
-                        DispatchQueue.main.async { [weak self] in
-                            if self?.worker === p { self?.update?(state) }
-                        }
-                    }
-                    buffer.removeSubrange(...newline)
+            Self.consume(pipe.fileHandleForReading) { state in
+                DispatchQueue.main.async { [weak self] in
+                    if self?.worker === p { self?.update?(state) }
                 }
             }
             DispatchQueue.main.async { [weak self] in
@@ -105,6 +96,29 @@ final class MusicReader {
             }
         }
     }
+
+    static func consume(_ input: FileHandle, onUpdate: (Playback) -> Void) {
+        var buffer = Data()
+        let decoder = JSONDecoder()
+        // The reader task lives as long as the monitor. Drain Foundation's
+        // temporary pipe buffers on each read, even when no frame is complete.
+        while true {
+            let hasData = autoreleasepool {
+                let data = input.availableData
+                guard !data.isEmpty else { return false }
+                buffer.append(data)
+                while let newline = buffer.firstIndex(of: 10) {
+                    if let state = try? decoder.decode(Playback.self, from: buffer[..<newline]) {
+                        onUpdate(state)
+                    }
+                    buffer.removeSubrange(...newline)
+                }
+                return true
+            }
+            if !hasData { break }
+        }
+    }
+
     func stop() {
         if let worker, worker.isRunning { worker.terminate() }
         worker = nil

@@ -695,6 +695,7 @@ final class NowPlayingPanel: NSPanel, NSWindowDelegate {
         }
     }
 
+    func showOutputDevices() { sound.expand() }
     func present(_ value: Playback, near point: NSPoint) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
         let bounds = screen.visibleFrame.insetBy(dx: 6, dy: 6)

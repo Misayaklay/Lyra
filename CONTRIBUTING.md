@@ -11,7 +11,7 @@ cd Lyra
 open dist/Lyra.app
 ```
 
-如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.21.9`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
+如需复现特定版本，构建前切换到相应标签，例如 `git switch --detach v1.21.10`。构建脚本默认编译当前架构，`./build.sh --universal` 同时编译 arm64 和 x86_64。运行测试版前退出已安装的 Lyra。构建版本使用同一应用标识，会共享偏好与歌词缓存，重新签名后系统可能要求再次授权。
 
 ## 代码结构
 
@@ -52,7 +52,7 @@ open dist/Lyra.app
 1. 核对 Info.plist 版本与构建号，更新 CHANGELOG.md，完成离线测试和界面测试。
 2. 执行 `./package.sh`。脚本单独构建 `.build/public/Lyra.app`，使用 `sign-build.sh` 固定的官方发布证书签名、核对架构和压缩包，生成 `dist/Lyra-<版本>-macOS-universal.zip` 和 `dist/SHA256SUMS.txt`，再调用 `./make-dmg.sh` 创建包含应用和 /Applications 快捷方式的 DMG 及同名 .sha256 文件。
 3. 在 dist 中运行 `shasum -a 256 -c SHA256SUMS.txt`。另用 `shasum -a 256 -c Lyra-<版本>-macOS-universal.dmg.sha256` 校验 DMG（请替换版本号）。挂载映像或解压 ZIP 至空目录，确认签名、启动、快捷键以及两种播放器的行为。发布说明应注明测试环境、签名状态和未验证项目。
-4. 将 DMG、ZIP 和两个校验文件上传到同一个 Release 草稿，标签指向对应源码提交。用 `gh api repos/Misayaklay/Lyra/releases/<发布ID>` 读取草稿元数据。在安装包目录把 JSON 通过管道传给 `python3 ../scripts/verify-release.py v1.21.9`。四个附件的名称、上传状态、字节数和 SHA-256 均匹配后再发布。缺失摘要时停止发布。不要下载附件做自动校验。
+4. 将 DMG、ZIP 和两个校验文件上传到同一个 Release 草稿，标签指向对应源码提交。用 `gh api repos/Misayaklay/Lyra/releases/<发布ID>` 读取草稿元数据。在安装包目录把 JSON 通过管道传给 `python3 ../scripts/verify-release.py v1.21.10`。四个附件的名称、上传状态、字节数和 SHA-256 均匹配后再发布。缺失摘要时停止发布。不要下载附件做自动校验。
 5. 同步更新两个 README 的下载链接、版本号和两枚下载徽章。勿提交本机偏好、缓存、原始歌词或个人日志。
 
 ### 查看下载次数
